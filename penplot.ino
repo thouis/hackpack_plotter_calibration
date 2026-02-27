@@ -603,7 +603,7 @@ void restart(bool homeFirst) {
         lightPos--;
 
         if (lightPos < fillPos + 1) {
-          lightPos = pixels.numPixels();
+          lightPos = pixels.numPixels() - 1;
           fillPos++;
           fillPos %= pixels.numPixels();
         }
