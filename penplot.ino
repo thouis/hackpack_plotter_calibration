@@ -262,6 +262,7 @@ bool stringLengthsSet = false;
 bool calibrated = false;
 uint32_t redPressStart = 0; // millis() when red button was pressed
 bool redHoldFired = false;  // true once 3s hold has dispatched calibration
+bool drawingCompleteHold = false; // latched true after EOF until reset/power cycle
 #pragma endregion STRUCTS
 
 //////////////////////////////////////////////////
@@ -407,6 +408,11 @@ void setup() {
 //////////////////////////////////////////////////
 #pragma region LOOP
 void loop() {
+  if (drawingCompleteHold) {
+    holdAfterDrawingComplete();
+    return;
+  }
+
   // Check for user inputs
   pollButtons();
   // Check if paused
@@ -465,6 +471,7 @@ void pollButtons() {
 
   // Calibration state machine owns button semantics while active.
   if (calibrationIsBusy()) return;
+  if (drawingCompleteHold) return;
 
   if (redButton.isPressed()) {
     UI.sWasPressed = true;
@@ -494,6 +501,24 @@ void pollButtons() {
       showFileSelectionLed();
     }
   }
+}
+
+void enterDrawingCompleteHold() {
+  drawingCompleteHold = true;
+  UI.paused = false;
+  driveMotors(0, true);
+  driveMotors(0, false);
+  myPen.write(Pen.penUp);
+}
+
+void holdAfterDrawingComplete() {
+  // Cyan pulse indicates drawing is complete and waiting for reset.
+  uint8_t brightness = 128 + 127 * sin(millis() / 700.0);
+  pixels.clear();
+  for (uint8_t i = 0; i < pixels.numPixels(); i++) {
+    pixels.setPixelColor(i, pixels.Color(0, brightness, brightness));
+  }
+  pixels.show();
 }
 
 // Freeze motors, Lift Pen, and run light animations for paused state.
@@ -526,6 +551,7 @@ void restart(bool homeFirst) {
 
   UI.selectMode = true;
   UI.paused = false;
+  drawingCompleteHold = false;
   Pen.isPenDown = false; // ensure pen is up during homing
 
   // Home to the position the robot was at when drawing started
@@ -597,7 +623,7 @@ void runPlotter() {
   bool eof = false;
   if (!readNextCommand(&cmd, &eof)) {
     if (!eof) return; // malformed line: ignore and keep streaming
-    restart(false); // end of file: done drawing
+    enterDrawingCompleteHold(); // end of file: hold until hardware reset
     return;
   }
 
