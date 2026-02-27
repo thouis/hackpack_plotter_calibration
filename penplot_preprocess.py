@@ -169,12 +169,21 @@ def main():
                     help='Image centre depth below anchor bar in mm, overrides preset')
     ap.add_argument('--threshold', type=int, default=10, metavar='0-255',
                     help='Minimum ink darkness to draw a pixel (default: 10)')
+    ap.add_argument('--no-preview', action='store_true',
+                    help='Skip matplotlib preview windows (for headless / batch use)')
 
     args = ap.parse_args()
 
     # Load and normalise image
     img_path = Path(args.image)
-    img = Image.open(img_path).convert('RGB')
+    img = Image.open(img_path)
+    # Composite transparent images onto a white background so transparent
+    # pixels become white (no ink) rather than inheriting raw RGB channel values.
+    if img.mode in ('RGBA', 'LA', 'P'):
+        bg = Image.new('RGB', img.size, (255, 255, 255))
+        bg.paste(img, mask=img.split()[-1] if 'A' in img.getbands() else None)
+        img = bg
+    img = img.convert('RGB')
     w, h = img.size
 
     # Canvas dimensions
@@ -200,9 +209,10 @@ def main():
     print(f"Output:        {output_path}")
 
     # Display
-    show_source_image(img)
-    show_draw_path(commands)
-    plt.show()
+    if not args.no_preview:
+        show_source_image(img)
+        show_draw_path(commands)
+        plt.show()
 
 
 if __name__ == '__main__':

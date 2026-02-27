@@ -80,6 +80,7 @@ Updated 2/27/2026
 #include <Servo.h>
 #include <ezButton.h>
 #include <SdFat.h>           // SD card reading
+#include <EEPROM.h>
 
 // The following options are added to SdFat src/SdFatConfig.h to reduce code size:
 // #define USE_FAT_FILE_FLAG_CONTIGUOUS 0
@@ -102,6 +103,12 @@ Updated 2/27/2026
 #define LED_FILE_OFFSET 2  // file LEDs start at this NeoPixel index
 #define LED_SIZE_ICON   8  // NeoPixel index for the size-preset icon
 #define LED_STYLE_ICON  9  // NeoPixel index for the pen-style icon
+#define EEPROM_MAGIC_BYTE_A 0xCA
+#define EEPROM_MAGIC_BYTE_B 0x53
+#define EEPROM_ADDR_MAGIC 0
+#define EEPROM_ADDR_FLIP_R 1
+#define EEPROM_ADDR_FLIP_L 2
+#define EEPROM_ADDR_MAGIC2 3
 
 // Canvas size presets (image centering is handled by penplot_preprocess.py) ---
 #define SMALL_WIDTH 500
@@ -229,12 +236,15 @@ bot Plotter = {{0}, {0}, {0}, {0}, {0}};
 // True once initStringLengths has been set from the preset on first file selection.
 bool stringLengthsSet = false;
 
-// Calibration runtime state (not user-configurable; moved here from config.h)
+// Calibration runtime state
 bool calibrated = false;
 bool calibrating = false;
-int calibrationLength = 200;        // mm to travel before checking winding direction
 float calibrationStartLeft = 0.0;
 float calibrationStartRight = 0.0;
+uint32_t calibrationStartTime = 0;
+uint32_t nextCalibLedUpdate = 0;
+uint32_t redPressStart = 0; // millis() when red button was pressed
+bool redHoldFired = false;  // true once 3s hold has dispatched calibration
 #pragma endregion STRUCTS
 
 //////////////////////////////////////////////////
@@ -249,6 +259,23 @@ void tcaselect(uint8_t i) {
   Wire.beginTransmission(TCAADDR);
   Wire.write(1 << i);
   Wire.endTransmission();
+}
+
+// Error prompt during startup failures.
+// Returns true for green (retry), false for red (reselect file/menu).
+bool waitForStartErrorAction(uint8_t errorPixel) {
+  while (true) {
+    redButton.loop();
+    greenButton.loop();
+
+    if (greenButton.isReleased()) return true;
+    if (redButton.isReleased()) return false;
+
+    int sinwave = 255 * (0.5 + 0.5 * sin(millis() / 500.0));
+    pixels.clear();
+    pixels.setPixelColor(errorPixel, pixels.Color(sinwave, 0, 0));
+    pixels.show();
+  }
 }
 
 ////////////////////////////////// UI /////////////////////////////////////
@@ -346,53 +373,59 @@ void runUI() {
       }
     }
 
-    // Blink cursor LED purple if over file
-    if (UI.cursorPos < FILE_NUM) {
-      int col = 255 * (0.5 + 0.5 * sin(millis() / 300.0));
-      pixels.clear();
-      pixels.setPixelColor(UI.cursorPos + LED_FILE_OFFSET, pixels.Color(col, 0, col));
-      pixels.show();
-    }
-    // change cursor LED's color to select sizes
-    else if (UI.cursorPos == FILE_NUM) {
-      int col = 255;
-      pixels.clear();
-      switch (Canvas.setSize) {
-      case 0:
-        pixels.setPixelColor(LED_SIZE_ICON, pixels.Color(0, col, 0));
-        break;
-      case 1:
-        pixels.setPixelColor(LED_SIZE_ICON, pixels.Color(col, 180, 0));
-        break;
-      case 2:
-        pixels.setPixelColor(LED_SIZE_ICON, pixels.Color(col, 0, 0));
-        break;
-      default:
-        break;
+    // Throttle LED updates to ~30 fps (33 ms) to reduce NeoPixel interrupt load.
+    static uint32_t lastLedUpdate = 0;
+    if (millis() - lastLedUpdate >= 33) {
+      lastLedUpdate = millis();
+
+      // Blink cursor LED purple if over file
+      if (UI.cursorPos < FILE_NUM) {
+        int col = 255 * (0.5 + 0.5 * sin(millis() / 300.0));
+        pixels.clear();
+        pixels.setPixelColor(UI.cursorPos + LED_FILE_OFFSET, pixels.Color(col, 0, col));
+        pixels.show();
       }
-      pixels.show();
-    }
-    // change cursor LED's color to select pen style
-    else {
-      int col = 255;
-      pixels.clear();
-      switch (penStyle) {
-      case 0:
-        pixels.setPixelColor(LED_STYLE_ICON, pixels.Color(col, 0, 0));
-        break;
-      case 1:
-        pixels.setPixelColor(LED_STYLE_ICON, pixels.Color(0, col, 0));
-        break;
-      case 2:
-        pixels.setPixelColor(LED_STYLE_ICON, pixels.Color(0, 0, col));
-        break;
-      case 3:
-        pixels.setPixelColor(LED_STYLE_ICON, pixels.Color(col, col, col));
-        break;
-      default:
-        break;
+      // change cursor LED's color to select sizes
+      else if (UI.cursorPos == FILE_NUM) {
+        int col = 255;
+        pixels.clear();
+        switch (Canvas.setSize) {
+        case 0:
+          pixels.setPixelColor(LED_SIZE_ICON, pixels.Color(0, col, 0));
+          break;
+        case 1:
+          pixels.setPixelColor(LED_SIZE_ICON, pixels.Color(col, 180, 0));
+          break;
+        case 2:
+          pixels.setPixelColor(LED_SIZE_ICON, pixels.Color(col, 0, 0));
+          break;
+        default:
+          break;
+        }
+        pixels.show();
       }
-      pixels.show();
+      // change cursor LED's color to select pen style
+      else {
+        int col = 255;
+        pixels.clear();
+        switch (penStyle) {
+        case 0:
+          pixels.setPixelColor(LED_STYLE_ICON, pixels.Color(col, 0, 0));
+          break;
+        case 1:
+          pixels.setPixelColor(LED_STYLE_ICON, pixels.Color(0, col, 0));
+          break;
+        case 2:
+          pixels.setPixelColor(LED_STYLE_ICON, pixels.Color(0, 0, col));
+          break;
+        case 3:
+          pixels.setPixelColor(LED_STYLE_ICON, pixels.Color(col, col, col));
+          break;
+        default:
+          break;
+        }
+        pixels.show();
+      }
     }
   }
 }
@@ -400,48 +433,41 @@ void runUI() {
 // Runs after each file selection (on boot and after restart).
 // Re-opens SD card, re-zeroes encoders, and prepares the first move target.
 void startSession() {
-  UI.selectMode = true; // ensure runUI() loops until a file is chosen
-  runUI();
-
-  // Attach servo only after file selection; servo is not needed during UI.
-  myPen.attach(SERVOPIN);
-  myPen.write(Pen.penUp);
-
-  // SD Card ----------------------------------------------------------
-  if (!SD.begin(SD_CS_PIN)) {
-    // SD card initialization failed!
-    while (true) {
-      int sinwave = 255 * (0.5 + 0.5 * sin(millis() / 500.0));
-      pixels.setPixelColor(0, pixels.Color(sinwave, 0, 0));
-      pixels.show(); // flash error 1
+  bool needSelection = true;
+  while (true) {
+    if (needSelection) {
+      UI.selectMode = true; // ensure runUI() loops until a file is chosen
+      runUI();
+      needSelection = false;
     }
+
+    // Attach servo only after file selection; servo is not needed during UI.
+    myPen.attach(SERVOPIN);
+    myPen.write(Pen.penUp);
+
+    // SD Card ----------------------------------------------------------
+    if (!SD.begin(SD_CS_PIN)) {
+      // E1: green retries SD init, red goes back to file selection.
+      if (!waitForStartErrorAction(0)) needSelection = true;
+      continue;
+    }
+
+    char fname[16];
+    snprintf(fname, sizeof(fname), "%s.plt", files[UI.cursorPos]);
+    plotFile = SD.open(fname);
+    if (!plotFile) {
+      // E2: green retries opening the selected file, red reselects file.
+      if (!waitForStartErrorAction(1)) needSelection = true;
+      continue;
+    }
+    break;
   }
 
-  char fname[16];
-  snprintf(fname, sizeof(fname), "%s.plt", files[UI.cursorPos]);
-  plotFile = SD.open(fname);
-  if (!plotFile) {
-    // Could not open the .plt file.
-    while (true) {
-      int sinwave = 255 * (0.5 + 0.5 * sin(millis() / 500.0));
-      pixels.setPixelColor(1, pixels.Color(sinwave, 0, 0));
-      pixels.show(); // flash error 2
-    }
-  }
-
-  // Init Left Encoder ---------------------------------------------------------
+  // Zero encoders at the start of each session (begin/setDirection stay in setup).
   tcaselect(0);
-  encL.begin();
-  delay(50);
-  encL.setDirection(AS5600_CLOCK_WISE);
-  encL.resetCumulativePosition(); // zero encoder at start
-
-  // Init Right Encoder --------------------------------------------------------
+  encL.resetCumulativePosition();
   tcaselect(1);
-  encR.begin();
-  delay(50);
-  encR.setDirection(AS5600_CLOCK_WISE); // default, just be explicit.
-  encR.resetCumulativePosition(); // zero encoder at start
+  encR.resetCumulativePosition();
 
   // Set initial target to current position; runPlotter() reads the first
   // command on the next loop iteration.
@@ -471,9 +497,21 @@ void setup() {
   redButton.setDebounceTime(25);
   greenButton.setDebounceTime(25);
 
+  // Init encoders once — resetCumulativePosition() is called each session.
+  tcaselect(0);
+  encL.begin();
+  delay(50);
+  encL.setDirection(AS5600_CLOCK_WISE);
+
+  tcaselect(1);
+  encR.begin();
+  delay(50);
+  encR.setDirection(AS5600_CLOCK_WISE);
+
   delay(800);
   pixels.setBrightness(255);
 
+  loadCalibrationFromEEPROM();
   startSession();
 }
 #pragma endregion SETUP_FUNCTIONS
@@ -500,6 +538,54 @@ void loop() {
 //////////////////////////////////////////////////
 #pragma region RUN_BUTTONS
 ///////////////////////////// UI Functions ////////////////////////////////
+bool pollBlockingControls() {
+  redButton.loop();
+  greenButton.loop();
+
+  if (redButton.isPressed()) UI.sWasPressed = true;
+  if (redButton.isReleased() && UI.sWasPressed) {
+    UI.sWasPressed = false;
+    UI.pWasPressed = false;
+    UI.paused = false;
+    return true; // reset requested
+  }
+
+  if (greenButton.isPressed()) UI.pWasPressed = true;
+  if (greenButton.isReleased() && UI.pWasPressed) {
+    UI.pWasPressed = false;
+    UI.paused = !UI.paused; // pause/unpause while blocking
+    if (!UI.paused) {
+      pixels.clear();
+      pixels.setPixelColor(UI.cursorPos + LED_FILE_OFFSET, pixels.Color(100, 0, 100));
+      pixels.show();
+    }
+  }
+
+  while (UI.paused) {
+    pause();
+    redButton.loop();
+    greenButton.loop();
+
+    if (redButton.isPressed()) UI.sWasPressed = true;
+    if (redButton.isReleased() && UI.sWasPressed) {
+      UI.sWasPressed = false;
+      UI.paused = false;
+      return true;
+    }
+
+    if (greenButton.isPressed()) UI.pWasPressed = true;
+    if (greenButton.isReleased() && UI.pWasPressed) {
+      UI.pWasPressed = false;
+      UI.paused = false;
+      pixels.clear();
+      pixels.setPixelColor(UI.cursorPos + LED_FILE_OFFSET, pixels.Color(100, 0, 100));
+      pixels.show();
+      break;
+    }
+  }
+  return false;
+}
+
 // looks for user inputs for pause or restart
 void pollButtons() {
   redButton.loop(); // MUST call the loop() first
@@ -507,7 +593,18 @@ void pollButtons() {
 
   if (redButton.isPressed()) {
     UI.sWasPressed = true;
+    redPressStart = millis();
+    redHoldFired = false;
   }
+
+  // Hold red for 3 seconds to run interactive motor calibration.
+  if (UI.sWasPressed && !redHoldFired && (millis() - redPressStart >= calibrationHoldMs)) {
+    redHoldFired = true;
+    UI.sWasPressed = false; // suppress restart on later release
+    runMotorCalibration();
+    return;
+  }
+
   if (redButton.isReleased() && UI.sWasPressed) {
     UI.sWasPressed = false;
     restart(true); // restart on release
@@ -532,6 +629,9 @@ void pollButtons() {
 }
 
 // Freeze motors, Lift Pen, and run light animations for paused state.
+// pause() is called every loop() iteration while paused. Stopping motors on
+// every call is a no-op after the first, but is intentional: it keeps the
+// logic simple rather than tracking a "motors already stopped" flag.
 void pause() {
   driveMotors(0, true);  // left -> true
   driveMotors(0, false); // right -> false
@@ -566,6 +666,14 @@ void restart(bool homeFirst) {
 
   if (homeFirst) {
     while (moveBot()) {            // runs until home is reached
+      if (pollBlockingControls()) {
+        driveMotors(0, true);
+        driveMotors(0, false);
+        UI.paused = false;
+        delay(100);
+        startSession();
+        return;
+      }
       if (millis() > nextUpdate) { // animate homing light effect
         nextUpdate = millis() + 100;
         pixels.clear();
@@ -590,8 +698,13 @@ void restart(bool homeFirst) {
   driveMotors(0, true);  // left
   driveMotors(0, false); // right
 
-  Plotter.initStringLengths[0] = Plotter.currentLengths[0];
-  Plotter.initStringLengths[1] = Plotter.currentLengths[1];
+  // Only update initStringLengths when homing (user-cancelled session).
+  // When a drawing finishes normally (homeFirst=false) the robot is powered
+  // off before the next drawing, so initStringLengths keeps its original value.
+  if (homeFirst) {
+    Plotter.initStringLengths[0] = Plotter.currentLengths[0];
+    Plotter.initStringLengths[1] = Plotter.currentLengths[1];
+  }
 
   delay(100);
   startSession();
@@ -606,24 +719,58 @@ void restart(bool homeFirst) {
 // Reads one command at a time from the .plt file and drives the motors.
 void runPlotter() {
 
-  // Determine motor winding direction before drawing.
+  // Determine motor winding direction before drawing when EEPROM does not
+  // contain a valid persisted calibration yet.
   if (!calibrated) {
     if (!calibrating) {
       calibrating = true;
+      calibrationStartTime = millis();
+      nextCalibLedUpdate   = 0;
       updateStringLength();
       calibrationStartLeft  = Plotter.currentLengths[0];
       calibrationStartRight = Plotter.currentLengths[1];
 
-      myPen.write(Pen.penUp); // raise pen
+      myPen.write(Pen.penUp); // raise pen before moving
       // Drive both motors in what we believe is the positive (lengthening) direction.
       driveMotors(drawSpeed, true);  // left
       driveMotors(drawSpeed, false); // right
       return;
     } else {
+      // Timeout: a motor is likely stalled. Halt and flash amber error.
+      if (millis() - calibrationStartTime > (uint32_t)calibrationTimeoutMs) {
+        driveMotors(0, true);
+        driveMotors(0, false);
+        while (true) {
+          redButton.loop();
+          if (redButton.isPressed()) UI.sWasPressed = true;
+          if (redButton.isReleased() && UI.sWasPressed) {
+            UI.sWasPressed = false;
+            calibrating = false;
+            restart(true);
+            return;
+          }
+          uint8_t brightness = 128 + 127 * sin(millis() / 300.0);
+          pixels.clear();
+          for (uint8_t i = 0; i < pixels.numPixels(); i++) {
+            pixels.setPixelColor(i, pixels.Color(brightness, brightness / 3, 0));
+          }
+          pixels.show();
+        }
+      }
+
+      // Spinning amber dot while calibration is in progress.
+      if (millis() > nextCalibLedUpdate) {
+        nextCalibLedUpdate = millis() + 80;
+        uint8_t ledPos = (millis() / 80) % pixels.numPixels();
+        pixels.clear();
+        pixels.setPixelColor(ledPos, pixels.Color(255, 100, 0));
+        pixels.show();
+      }
+
       updateStringLength();
       // Wait until both motors have moved far enough to read direction reliably.
-      if ((abs(Plotter.currentLengths[0] - calibrationStartLeft)  < calibrationLength) ||
-          (abs(Plotter.currentLengths[1] - calibrationStartRight) < calibrationLength)) {
+      if ((abs(Plotter.currentLengths[0] - calibrationStartLeft)  < calibrationLengthMm) ||
+          (abs(Plotter.currentLengths[1] - calibrationStartRight) < calibrationLengthMm)) {
         return;
       } else {
         driveMotors(0, true);  // stop left
@@ -631,6 +778,22 @@ void runPlotter() {
         flipLeftMotor  = (Plotter.currentLengths[0] - calibrationStartLeft  < 0);
         flipRightMotor = (Plotter.currentLengths[1] - calibrationStartRight < 0);
         calibrated = true;
+
+        // Home back to the start position now that winding direction is known.
+        Plotter.nextLengths[0] = Plotter.initStringLengths[0];
+        Plotter.nextLengths[1] = Plotter.initStringLengths[1];
+        while (moveBot()) {   // blocking home
+          if (pollBlockingControls()) {
+            driveMotors(0, true);
+            driveMotors(0, false);
+            restart(true);
+            return;
+          }
+        }
+        driveMotors(0, true);
+        driveMotors(0, false);
+        pixels.clear();
+        pixels.show();
         return;
       }
     }
@@ -699,7 +862,9 @@ bool moveBot() {
     }
   }
 
-  // Drive motors; check whether each string is within epsilon of its target.
+  // Drive motors even when atTarget: getSpeeds() returns near-zero values
+  // that hold the robot's position with micro-corrections while the pen
+  // style runs. This is intentional, not a mistake.
   driveMotors(nextSpeeds[0], true);  // left
   bool posLReached = (abs(Plotter.currentLengths[0] - Plotter.nextLengths[0]) < epsilon);
 
@@ -711,6 +876,17 @@ bool moveBot() {
 }
 
 // Call function with true to move left motor, false for right motor.
+//
+// Sign convention: positive speed = string lengthens (motor pays out string);
+// negative speed = string shortens (motor reels string in).
+//
+// The flipLeftMotor / flipRightMotor flags in config.h invert this sign for
+// one or both motors to match the actual physical wiring. If a motor drives
+// the robot in the wrong direction, toggle the corresponding flip flag.
+// The flipLeftEncoder / flipRightEncoder flags are independent — they correct
+// the direction of the AS5600 position reading, not the motor drive.
+// Getting these four flags right requires hardware-specific debugging; see
+// CALIBRATION.md for the recommended process.
 void driveMotors(int speed, bool left) {
   if (left) {
     if (speed < 0) {
@@ -732,6 +908,12 @@ void driveMotors(int speed, bool left) {
 // Style 0 (distance): every penUnit of travel, the pen is held down for
 // a darkness/255 fraction of that unit.
 void movePen() {
+
+  // Pure white (or near-white) pixels: keep the pen raised and don't mark.
+  if (Pen.darkness < 5) {
+    myPen.write(Pen.penUp);
+    return;
+  }
 
   // calculate distance move since last save position
   float dist = sqrt(pow(Plotter.currentCoords[0] - Plotter.savedCoords[0], 2) +
@@ -954,4 +1136,3 @@ void XYToLengths(float x, float y, float *L) {
 }
 
 #pragma endregion COORDINATE_MAPPING
-

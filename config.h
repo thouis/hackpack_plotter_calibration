@@ -34,3 +34,15 @@ bool flipLeftMotor = false;
 
 bool flipRightEncoder = false;  // CCW is positive
 bool flipLeftEncoder = true;
+
+// Calibration tuning ----------------------------------------
+uint8_t calibrationMotorPwm = 180;          // PWM used during interactive motor calibration
+uint16_t calibrationMotorRunMs = 1000;      // play-out/rewind duration per motor
+uint16_t calibrationPreMoveDelayMs = 500;   // delay before first calibration motion
+uint16_t calibrationPromptBlinkMs = 700;    // yes/no prompt blink cadence
+uint16_t calibrationStartBlinkMs = 250;     // start-confirmation blink cadence
+uint16_t calibrationHoldMs = 3000;          // red-button hold duration to start calibration
+uint8_t calibrationSuccessBlinkCount = 5;   // green success flashes after save
+uint16_t calibrationSuccessBlinkMs = 200;   // success flash on/off duration
+uint16_t calibrationLengthMm = 200;         // auto-calibration travel target (mm)
+uint16_t calibrationTimeoutMs = 5000;       // auto-calibration timeout (ms)
