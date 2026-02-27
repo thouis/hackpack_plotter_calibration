@@ -29,6 +29,15 @@ uint8_t calibrationSuccessBlinkToggles = 0;
 float autoCalibrationStartLeft = 0.0;
 float autoCalibrationStartRight = 0.0;
 
+bool tickCalibrationBlink(uint8_t r, uint8_t g, uint8_t b, uint16_t intervalMs) {
+  if (millis() < calibrationNextBlinkMs) return false;
+  calibrationNextBlinkMs = millis() + intervalMs;
+  calibrationLightsOn = !calibrationLightsOn;
+  if (calibrationLightsOn) showAllPixels(r, g, b);
+  else clearPixels();
+  return true;
+}
+
 void calibrationEnterState(uint8_t nextState) {
   calibrationState = (CalibrationState)nextState;
   calibrationStateStartedMs = millis();
@@ -51,8 +60,7 @@ void calibrationEnterState(uint8_t nextState) {
     break;
 
   case CAL_MANUAL_WAIT_START:
-    driveMotors(0, true);
-    driveMotors(0, false);
+    stopAllMotors();
     UI.paused = false;
     UI.pWasPressed = false;
     if (!myPen.attached()) myPen.attach(SERVOPIN);
@@ -99,8 +107,7 @@ void calibrationEnterState(uint8_t nextState) {
     break;
 
   case CAL_MANUAL_SAVE:
-    driveMotors(0, true);
-    driveMotors(0, false);
+    stopAllMotors();
     flipRightMotor = !calibrationRightGotLonger;
     flipLeftMotor = !calibrationLeftGotLonger;
     saveCalibrationToEEPROM();
@@ -168,8 +175,7 @@ bool calibrationTick() {
 
   case CAL_AUTO_RUNNING: {
     if (millis() - calibrationStateStartedMs > (uint32_t)calibrationTimeoutMs) {
-      driveMotors(0, true);
-      driveMotors(0, false);
+      stopAllMotors();
       calibrationEnterState(CAL_AUTO_TIMEOUT_ERROR);
       return true;
     }
@@ -188,8 +194,7 @@ bool calibrationTick() {
       return true;
     }
 
-    driveMotors(0, true);
-    driveMotors(0, false);
+    stopAllMotors();
     flipLeftMotor = (Plotter.currentLengths[0] - autoCalibrationStartLeft < 0);
     flipRightMotor = (Plotter.currentLengths[1] - autoCalibrationStartRight < 0);
     calibrated = true;
@@ -199,16 +204,14 @@ bool calibrationTick() {
 
   case CAL_AUTO_HOMING:
     if (pollBlockingControls()) {
-      driveMotors(0, true);
-      driveMotors(0, false);
+      stopAllMotors();
       calibrationState = CAL_IDLE;
       restart(true);
       return true;
     }
     if (moveBot()) return true;
 
-    driveMotors(0, true);
-    driveMotors(0, false);
+    stopAllMotors();
     clearPixels();
     calibrationState = CAL_IDLE;
     return true;
@@ -236,12 +239,7 @@ bool calibrationTick() {
       return true;
     }
 
-    if (millis() >= calibrationNextBlinkMs) {
-      calibrationNextBlinkMs = millis() + calibrationStartBlinkMs;
-      calibrationLightsOn = !calibrationLightsOn;
-      if (calibrationLightsOn) showAllPixels(255, 100, 0);
-      else clearPixels();
-    }
+    tickCalibrationBlink(255, 100, 0, calibrationStartBlinkMs);
     return true;
 
   case CAL_MANUAL_PREMOVE_DELAY:
@@ -272,12 +270,7 @@ bool calibrationTick() {
       }
     }
 
-    if (millis() >= calibrationNextBlinkMs) {
-      calibrationNextBlinkMs = millis() + calibrationPromptBlinkMs;
-      calibrationLightsOn = !calibrationLightsOn;
-      if (calibrationLightsOn) showAllPixels(0, 0, 255);
-      else clearPixels();
-    }
+    tickCalibrationBlink(0, 0, 255, calibrationPromptBlinkMs);
     return true;
 
   case CAL_MANUAL_RIGHT_REWIND:
@@ -309,12 +302,7 @@ bool calibrationTick() {
       }
     }
 
-    if (millis() >= calibrationNextBlinkMs) {
-      calibrationNextBlinkMs = millis() + calibrationPromptBlinkMs;
-      calibrationLightsOn = !calibrationLightsOn;
-      if (calibrationLightsOn) showAllPixels(0, 0, 255);
-      else clearPixels();
-    }
+    tickCalibrationBlink(0, 0, 255, calibrationPromptBlinkMs);
     return true;
 
   case CAL_MANUAL_LEFT_REWIND:
@@ -328,12 +316,8 @@ bool calibrationTick() {
     return true;
 
   case CAL_MANUAL_SUCCESS_BLINK:
-    if (millis() >= calibrationNextBlinkMs) {
-      calibrationNextBlinkMs = millis() + calibrationSuccessBlinkMs;
-      calibrationLightsOn = !calibrationLightsOn;
+    if (tickCalibrationBlink(0, 255, 0, calibrationSuccessBlinkMs)) {
       calibrationSuccessBlinkToggles++;
-      if (calibrationLightsOn) showAllPixels(0, 255, 0);
-      else clearPixels();
     }
     if (calibrationSuccessBlinkToggles >= calibrationSuccessBlinkCount * 2) {
       calibrationState = CAL_IDLE;

@@ -301,6 +301,11 @@ void showAllPixels(uint8_t r, uint8_t g, uint8_t b) {
   pixels.show();
 }
 
+void stopAllMotors() {
+  driveMotors(0, true);
+  driveMotors(0, false);
+}
+
 void showFileSelectionLed() {
   pixels.clear();
   pixels.setPixelColor(UI.cursorPos + LED_FILE_OFFSET,
@@ -520,8 +525,7 @@ void enterDrawingCompleteHold() {
   drawingCompleteHold = true;
   UI.paused = false;
   plotFile.close();
-  driveMotors(0, true);
-  driveMotors(0, false);
+  stopAllMotors();
   myPen.write(Pen.penUp);
   myPen.detach();
 }
@@ -537,8 +541,7 @@ void holdAfterDrawingComplete() {
 // every call is a no-op after the first, but is intentional: it keeps the
 // logic simple rather than tracking a "motors already stopped" flag.
 void pause() {
-  driveMotors(0, true);  // left -> true
-  driveMotors(0, false); // right -> false
+  stopAllMotors();
   myPen.write(Pen.penUp);
 
   uint8_t brightness = 255 * (0.5 + 0.5 * sin(millis() / 1000.0));
@@ -567,8 +570,7 @@ void restart(bool homeFirst) {
   if (homeFirst) {
     while (moveBot()) {            // runs until home is reached
       if (pollBlockingControls()) {
-        driveMotors(0, true);
-        driveMotors(0, false);
+        stopAllMotors();
         UI.paused = false;
         delay(100);
         startSession();
@@ -595,8 +597,7 @@ void restart(bool homeFirst) {
   }
 
   // Stop both motors after homing
-  driveMotors(0, true);  // left
-  driveMotors(0, false); // right
+  stopAllMotors();
 
   // Only update initStringLengths when homing (user-cancelled session).
   // When a drawing finishes normally (homeFirst=false) the robot is powered

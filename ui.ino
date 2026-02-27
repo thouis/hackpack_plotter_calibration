@@ -4,17 +4,8 @@
 #define UI_MENU_SIZE  1
 #define UI_MENU_STYLE 2
 
-uint8_t getUiMenuMode() {
-  if (UI.cursorPos < FILE_NUM) return UI_MENU_FILES;
-  if (UI.cursorPos == FILE_NUM) return UI_MENU_SIZE;
-  return UI_MENU_STYLE;
-}
-
-void commitInitialStringLengthsFromPreset() {
-  if (stringLengthsSet) return;
-  stringLengthsSet = true;
-
-  switch (Canvas.setSize) {
+void applyCanvasPreset(uint8_t sizePreset) {
+  switch (sizePreset) {
   case 0:
     Canvas.canvasWidth = SMALL_WIDTH - 80;
     Plotter.initStringLengths[0] = SMALL_INIT;
@@ -33,6 +24,31 @@ void commitInitialStringLengthsFromPreset() {
   default:
     break;
   }
+}
+
+uint32_t colorForCanvasPreset(uint8_t sizePreset, uint8_t intensity) {
+  switch (sizePreset) {
+  case 0:
+    return pixels.Color(0, intensity, 0);
+  case 1:
+    return pixels.Color(intensity, 180, 0);
+  case 2:
+    return pixels.Color(intensity, 0, 0);
+  default:
+    return pixels.Color(0, 0, 0);
+  }
+}
+
+uint8_t getUiMenuMode() {
+  if (UI.cursorPos < FILE_NUM) return UI_MENU_FILES;
+  if (UI.cursorPos == FILE_NUM) return UI_MENU_SIZE;
+  return UI_MENU_STYLE;
+}
+
+void commitInitialStringLengthsFromPreset() {
+  if (stringLengthsSet) return;
+  stringLengthsSet = true;
+  applyCanvasPreset(Canvas.setSize);
 }
 
 void flashSelectedFileLed(uint8_t fileIndex) {
@@ -57,19 +73,7 @@ void renderUiCursor() {
     pixels.setPixelColor(UI.cursorPos + LED_FILE_OFFSET, pixels.Color(col, 0, col));
   } else if (mode == UI_MENU_SIZE) {
     int col = 255;
-    switch (Canvas.setSize) {
-    case 0:
-      pixels.setPixelColor(LED_SIZE_ICON, pixels.Color(0, col, 0));
-      break;
-    case 1:
-      pixels.setPixelColor(LED_SIZE_ICON, pixels.Color(col, 180, 0));
-      break;
-    case 2:
-      pixels.setPixelColor(LED_SIZE_ICON, pixels.Color(col, 0, 0));
-      break;
-    default:
-      break;
-    }
+    pixels.setPixelColor(LED_SIZE_ICON, colorForCanvasPreset(Canvas.setSize, col));
   } else {
     int col = 255;
     switch (penStyle) {
