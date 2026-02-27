@@ -675,21 +675,45 @@ bool readNextCommand(PlotCommand *cmd, bool *eof) {
     return false;
   }
 
-  char tag[5];
-  int darkness;
-  if (sscanf(line, "%4s %f %f %d", tag, &cmd->x, &cmd->y, &darkness) != 4) {
+  char *p = line;
+  while (*p == ' ' || *p == '\t') p++;
+  char tag = *p;
+  if (tag != 'u' && tag != 'd') {
+    *eof = false;
+    return false;
+  }
+  p++;
+  if (!(*p == ' ' || *p == '\t')) {
     *eof = false;
     return false;
   }
 
-  bool isDown = (tag[0] == 'd' && tag[1] == 'o' && tag[2] == 'w' && tag[3] == 'n' && tag[4] == '\0');
-  bool isUp = (tag[0] == 'u' && tag[1] == 'p' && tag[2] == '\0');
-  if (!isDown && !isUp) {
+  while (*p == ' ' || *p == '\t') p++;
+  char *end = p;
+  cmd->x = strtod(p, &end);
+  if (end == p) {
+    *eof = false;
+    return false;
+  }
+  p = end;
+
+  while (*p == ' ' || *p == '\t') p++;
+  end = p;
+  cmd->y = strtod(p, &end);
+  if (end == p) {
+    *eof = false;
+    return false;
+  }
+  p = end;
+
+  while (*p == ' ' || *p == '\t') p++;
+  long darkness = strtol(p, &end, 10);
+  if (end == p) {
     *eof = false;
     return false;
   }
 
-  cmd->penDown = isDown;
+  cmd->penDown = (tag == 'd');
   cmd->darkness = (uint8_t)constrain(darkness, 0, 255);
   *eof = false;
   return true;

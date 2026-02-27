@@ -5,8 +5,8 @@ penplot_preprocess.py
 Converts an image to pen plotter commands for the two-string wall plotter.
 
 Output format (one command per pixel):
-    up   X.xxx Y.xxx DDD   — raise pen and move to (X, Y), pixel darkness DDD
-    down X.xxx Y.xxx DDD   — lower pen and move to (X, Y), pixel darkness DDD
+    u X.xxx Y.xxx DDD   — raise pen and move to (X, Y), pixel darkness DDD
+    d X.xxx Y.xxx DDD   — lower pen and move to (X, Y), pixel darkness DDD
 
 DDD is the ink darkness of the pixel at that position [0 = white, 255 = black].
 The robot uses it to drive the pen style (dot duration, frequency, etc.).
@@ -86,8 +86,8 @@ def write_commands(commands, path):
     """Write commands to a text file."""
     with open(path, 'w') as f:
         for pen_down, x, y, darkness in commands:
-            tag = 'down' if pen_down else 'up'
-            f.write(f"{tag:4s} {x:9.3f} {y:9.3f} {darkness:3d}\n")
+            tag = 'd' if pen_down else 'u'
+            f.write(f"{tag} {x:9.3f} {y:9.3f} {darkness:3d}\n")
 
 
 # ── Visualisation ─────────────────────────────────────────────────────────────

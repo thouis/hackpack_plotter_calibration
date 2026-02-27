@@ -2,10 +2,6 @@
 
 enum CalibrationState {
   CAL_IDLE = 0,
-  CAL_AUTO_INIT,
-  CAL_AUTO_RUNNING,
-  CAL_AUTO_HOMING,
-  CAL_AUTO_TIMEOUT_ERROR,
   CAL_MANUAL_WAIT_START,
   CAL_MANUAL_PREMOVE_DELAY,
   CAL_MANUAL_RIGHT_PLAYOUT,
@@ -26,8 +22,6 @@ bool calibrationLightsOn = false;
 bool calibrationRightGotLonger = false;
 bool calibrationLeftGotLonger = false;
 uint8_t calibrationSuccessBlinkToggles = 0;
-float autoCalibrationStartLeft = 0.0;
-float autoCalibrationStartRight = 0.0;
 
 bool tickCalibrationBlink(uint8_t r, uint8_t g, uint8_t b, uint16_t intervalMs) {
   if (millis() < calibrationNextBlinkMs) return false;
@@ -43,22 +37,6 @@ void calibrationEnterState(uint8_t nextState) {
   calibrationStateStartedMs = millis();
 
   switch (calibrationState) {
-  case CAL_AUTO_INIT:
-    updateStringLength();
-    autoCalibrationStartLeft = Plotter.currentLengths[0];
-    autoCalibrationStartRight = Plotter.currentLengths[1];
-    myPen.write(Pen.penUp);
-    driveMotors(drawSpeed, true);
-    driveMotors(drawSpeed, false);
-    calibrationNextBlinkMs = 0;
-    calibrationEnterState(CAL_AUTO_RUNNING);
-    break;
-
-  case CAL_AUTO_HOMING:
-    Plotter.nextLengths[0] = Plotter.initStringLengths[0];
-    Plotter.nextLengths[1] = Plotter.initStringLengths[1];
-    break;
-
   case CAL_MANUAL_WAIT_START:
     stopAllMotors();
     UI.paused = false;
@@ -118,7 +96,6 @@ void calibrationEnterState(uint8_t nextState) {
     calibrationEnterState(CAL_MANUAL_SUCCESS_BLINK);
     break;
 
-  case CAL_AUTO_TIMEOUT_ERROR:
   case CAL_MANUAL_SUCCESS_BLINK:
   case CAL_IDLE:
   default:
@@ -155,7 +132,6 @@ void saveCalibrationToEEPROM() {
 
 void beginManualCalibration() {
   if (calibrationState != CAL_IDLE) return;
-  calibrated = false;
   calibrationEnterState(CAL_MANUAL_WAIT_START);
 }
 
@@ -164,72 +140,9 @@ bool calibrationIsBusy() {
 }
 
 bool calibrationTick() {
-  if ((calibrationState == CAL_IDLE) && !calibrated) {
-    calibrationEnterState(CAL_AUTO_INIT);
-    return true;
-  }
-
   switch (calibrationState) {
   case CAL_IDLE:
     return false;
-
-  case CAL_AUTO_RUNNING: {
-    if (millis() - calibrationStateStartedMs > (uint32_t)calibrationTimeoutMs) {
-      stopAllMotors();
-      calibrationEnterState(CAL_AUTO_TIMEOUT_ERROR);
-      return true;
-    }
-
-    if (millis() > calibrationNextBlinkMs) {
-      calibrationNextBlinkMs = millis() + 80;
-      uint8_t ledPos = (millis() / 80) % pixels.numPixels();
-      pixels.clear();
-      pixels.setPixelColor(ledPos, pixels.Color(255, 100, 0));
-      pixels.show();
-    }
-
-    updateStringLength();
-    if ((abs(Plotter.currentLengths[0] - autoCalibrationStartLeft)  < calibrationLengthMm) ||
-        (abs(Plotter.currentLengths[1] - autoCalibrationStartRight) < calibrationLengthMm)) {
-      return true;
-    }
-
-    stopAllMotors();
-    flipLeftMotor = (Plotter.currentLengths[0] - autoCalibrationStartLeft < 0);
-    flipRightMotor = (Plotter.currentLengths[1] - autoCalibrationStartRight < 0);
-    calibrated = true;
-    calibrationEnterState(CAL_AUTO_HOMING);
-    return true;
-  }
-
-  case CAL_AUTO_HOMING:
-    if (pollBlockingControls()) {
-      stopAllMotors();
-      calibrationState = CAL_IDLE;
-      restart(true);
-      return true;
-    }
-    if (moveBot()) return true;
-
-    stopAllMotors();
-    clearPixels();
-    calibrationState = CAL_IDLE;
-    return true;
-
-  case CAL_AUTO_TIMEOUT_ERROR: {
-    redButton.loop();
-    if (redButton.isPressed()) UI.sWasPressed = true;
-    if (redButton.isReleased() && UI.sWasPressed) {
-      UI.sWasPressed = false;
-      calibrationState = CAL_IDLE;
-      restart(true);
-      return true;
-    }
-
-    uint8_t brightness = 128 + 127 * sin(millis() / 300.0);
-    showAllPixels(brightness, brightness / 3, 0);
-    return true;
-  }
 
   case CAL_MANUAL_WAIT_START:
     redButton.loop();
