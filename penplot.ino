@@ -26,8 +26,14 @@ plot files.
   E1 (error 1) — SD card could not be read.
   E2 (error 2) — the selected ".plt" file could not be opened.
 
+  When drawing completes, all LEDs pulse cyan. Power the robot off to reset.
+
 The config.h file contains tuning variables for motor behaviour, servo positions,
-pen timing, and encoder orientation. Edit those values to calibrate your robot.
+pen timing, and encoder orientation.
+
+Motor winding direction is calibrated once via an interactive mode: hold the Red
+button for 3 seconds during a session. The result is saved to EEPROM and loaded
+on every boot. See CALIBRATION.md for details.
 
 Updated 2/27/2026
 */
@@ -268,7 +274,6 @@ bot Plotter = {{0}, {0}, {0}, {0}, {0}};
 bool stringLengthsSet = false;
 
 // Calibration runtime state
-bool calibrated = false;
 uint32_t redPressStart = 0; // millis() when red button was pressed
 bool redHoldFired = false;  // true once 3s hold has dispatched calibration
 bool drawingCompleteHold = false; // latched true after EOF until reset/power cycle
@@ -286,40 +291,6 @@ void tcaselect(uint8_t i) {
   Wire.beginTransmission(TCAADDR);
   Wire.write(1 << i);
   Wire.endTransmission();
-}
-
-bool buttonReleasedEvent(ezButton &button, bool &wasPressed) {
-  if (button.isPressed()) wasPressed = true;
-  if (button.isReleased() && wasPressed) {
-    wasPressed = false;
-    return true;
-  }
-  return false;
-}
-
-void clearPixels() {
-  pixels.clear();
-  pixels.show();
-}
-
-void showAllPixels(uint8_t r, uint8_t g, uint8_t b) {
-  pixels.clear();
-  for (uint8_t i = 0; i < pixels.numPixels(); i++) {
-    pixels.setPixelColor(i, pixels.Color(r, g, b));
-  }
-  pixels.show();
-}
-
-void stopAllMotors() {
-  driveMotors(0, true);
-  driveMotors(0, false);
-}
-
-void showFileSelectionLed() {
-  pixels.clear();
-  pixels.setPixelColor(UI.cursorPos + LED_FILE_OFFSET,
-                       pixels.Color(LED_FILE_IDLE_R, LED_FILE_IDLE_G, LED_FILE_IDLE_B));
-  pixels.show();
 }
 
 // Error prompt during startup failures.
@@ -454,6 +425,45 @@ void loop() {
 #pragma endregion LOOP
 
 //////////////////////////////////////////////////
+//  UTILITIES //
+//////////////////////////////////////////////////
+#pragma region UTILITIES
+bool buttonReleasedEvent(ezButton &button, bool &wasPressed) {
+  if (button.isPressed()) wasPressed = true;
+  if (button.isReleased() && wasPressed) {
+    wasPressed = false;
+    return true;
+  }
+  return false;
+}
+
+void clearPixels() {
+  pixels.clear();
+  pixels.show();
+}
+
+void showAllPixels(uint8_t r, uint8_t g, uint8_t b) {
+  pixels.clear();
+  for (uint8_t i = 0; i < pixels.numPixels(); i++) {
+    pixels.setPixelColor(i, pixels.Color(r, g, b));
+  }
+  pixels.show();
+}
+
+void stopAllMotors() {
+  driveMotors(0, true);
+  driveMotors(0, false);
+}
+
+void showFileSelectionLed() {
+  pixels.clear();
+  pixels.setPixelColor(UI.cursorPos + LED_FILE_OFFSET,
+                       pixels.Color(LED_FILE_IDLE_R, LED_FILE_IDLE_G, LED_FILE_IDLE_B));
+  pixels.show();
+}
+#pragma endregion UTILITIES
+
+//////////////////////////////////////////////////
 // BUTTON PRESS ACTIONS//
 //////////////////////////////////////////////////
 #pragma region RUN_BUTTONS
@@ -499,7 +509,6 @@ void pollButtons() {
 
   // Calibration state machine owns button semantics while active.
   if (calibrationIsBusy()) return;
-  if (drawingCompleteHold) return;
 
   if (redButton.isPressed()) {
     UI.sWasPressed = true;
@@ -537,6 +546,9 @@ void enterDrawingCompleteHold() {
 
 void holdAfterDrawingComplete() {
   // Cyan pulse indicates drawing is complete and waiting for reset.
+  static uint32_t lastLed = 0;
+  if (millis() - lastLed < 33) return;
+  lastLed = millis();
   uint8_t brightness = 128 + 127 * sin(millis() / 700.0);
   showAllPixels(0, brightness, brightness);
 }
@@ -549,6 +561,9 @@ void pause() {
   stopAllMotors();
   myPen.write(Pen.penUp);
 
+  static uint32_t lastLed = 0;
+  if (millis() - lastLed < 33) return;
+  lastLed = millis();
   uint8_t brightness = 255 * (0.5 + 0.5 * sin(millis() / 1000.0));
   showAllPixels(0, brightness, 0); // "paused" LED animation
 }
@@ -560,7 +575,7 @@ void restart(bool homeFirst) {
   plotFile.close();
 
   uint32_t nextUpdate = 0; // for light animations
-  int lightPos = pixels.numPixels(); // int to prevent underflow wrap on decrement
+  int lightPos = pixels.numPixels() - 1; // int to prevent underflow wrap on decrement
   int fillPos = 0;
 
   UI.selectMode = true;

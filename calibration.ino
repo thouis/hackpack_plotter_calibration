@@ -84,11 +84,12 @@ void calibrationEnterState(uint8_t nextState) {
     break;
 
   case CAL_MANUAL_SAVE:
+    // Defensive: left motor was already stopped before this state was entered.
+    // stopAllMotors() ensures both are off regardless of any future state reordering.
     stopAllMotors();
     flipRightMotor = !calibrationRightGotLonger;
     flipLeftMotor = !calibrationLeftGotLonger;
     saveCalibrationToEEPROM();
-    calibrated = true;
     calibrationSuccessBlinkToggles = 0;
     calibrationLightsOn = false;
     calibrationNextBlinkMs = 0;
@@ -105,20 +106,17 @@ void calibrationEnterState(uint8_t nextState) {
 void loadCalibrationFromEEPROM() {
   if (EEPROM.read(EEPROM_ADDR_MAGIC) != EEPROM_MAGIC_BYTE_A ||
       EEPROM.read(EEPROM_ADDR_MAGIC2) != EEPROM_MAGIC_BYTE_B) {
-    calibrated = false;
     return;
   }
 
   uint8_t rawFlipR = EEPROM.read(EEPROM_ADDR_FLIP_R);
   uint8_t rawFlipL = EEPROM.read(EEPROM_ADDR_FLIP_L);
   if ((rawFlipR > 1) || (rawFlipL > 1)) {
-    calibrated = false;
     return;
   }
 
   flipRightMotor = (rawFlipR == 1);
   flipLeftMotor = (rawFlipL == 1);
-  calibrated = true;
   calibrationState = CAL_IDLE;
 }
 
@@ -222,9 +220,6 @@ bool calibrationTick() {
       driveMotors(0, true);
       calibrationEnterState(CAL_MANUAL_SAVE);
     }
-    return true;
-
-  case CAL_MANUAL_SAVE:
     return true;
 
   case CAL_MANUAL_SUCCESS_BLINK:

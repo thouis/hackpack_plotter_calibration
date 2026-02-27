@@ -22,7 +22,9 @@ import matplotlib.collections as mc
 
 
 def pixel_darkness(r, g, b):
-    return 255 - (int(r) + int(g) + int(b)) // 3
+    # ITU-R BT.601 luminance weights for perceptually correct greyscale.
+    lum = int(round(0.299 * r + 0.587 * g + 0.114 * b))
+    return 255 - lum
 
 
 def to_norm(idx, span):
@@ -122,6 +124,14 @@ def main():
         bg.paste(img, mask=img.split()[-1] if 'A' in img.getbands() else None)
         img = bg
     img = img.convert('RGB')
+    # Pad shorter axis with white so the image fits the square drawing window
+    # without distortion.
+    w_in, h_in = img.size
+    if w_in != h_in:
+        side = max(w_in, h_in)
+        bg = Image.new('RGB', (side, side), (255, 255, 255))
+        bg.paste(img, ((side - w_in) // 2, (side - h_in) // 2))
+        img = bg
     w, h = img.size
 
     output_path = Path(args.output) if args.output else img_path.with_suffix('.plt')

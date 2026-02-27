@@ -55,6 +55,8 @@ uint8_t getUiMenuMode() {
 }
 
 void commitInitialStringLengthsFromPreset() {
+  // Size preset is locked after the first file selection; it does not change
+  // on restart(). The robot is expected to be powered off between drawings.
   if (stringLengthsSet) return;
   stringLengthsSet = true;
   applyCanvasPreset(Canvas.setSize);
