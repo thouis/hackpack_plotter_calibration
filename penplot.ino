@@ -288,6 +288,19 @@ bool buttonReleasedEvent(ezButton &button, bool &wasPressed) {
   return false;
 }
 
+void clearPixels() {
+  pixels.clear();
+  pixels.show();
+}
+
+void showAllPixels(uint8_t r, uint8_t g, uint8_t b) {
+  pixels.clear();
+  for (uint8_t i = 0; i < pixels.numPixels(); i++) {
+    pixels.setPixelColor(i, pixels.Color(r, g, b));
+  }
+  pixels.show();
+}
+
 void showFileSelectionLed() {
   pixels.clear();
   pixels.setPixelColor(UI.cursorPos + LED_FILE_OFFSET,
@@ -506,19 +519,17 @@ void pollButtons() {
 void enterDrawingCompleteHold() {
   drawingCompleteHold = true;
   UI.paused = false;
+  plotFile.close();
   driveMotors(0, true);
   driveMotors(0, false);
   myPen.write(Pen.penUp);
+  myPen.detach();
 }
 
 void holdAfterDrawingComplete() {
   // Cyan pulse indicates drawing is complete and waiting for reset.
   uint8_t brightness = 128 + 127 * sin(millis() / 700.0);
-  pixels.clear();
-  for (uint8_t i = 0; i < pixels.numPixels(); i++) {
-    pixels.setPixelColor(i, pixels.Color(0, brightness, brightness));
-  }
-  pixels.show();
+  showAllPixels(0, brightness, brightness);
 }
 
 // Freeze motors, Lift Pen, and run light animations for paused state.
@@ -530,13 +541,8 @@ void pause() {
   driveMotors(0, false); // right -> false
   myPen.write(Pen.penUp);
 
-  for (uint8_t i = 0; i < pixels.numPixels(); i++) { // "paused" LED animation
-    uint32_t color =
-        pixels.Color(0, 255 * (0.5 + 0.5 * sin(millis() / 1000.0)), 0);
-
-    pixels.setPixelColor(i, color);
-  }
-  pixels.show();
+  uint8_t brightness = 255 * (0.5 + 0.5 * sin(millis() / 1000.0));
+  showAllPixels(0, brightness, 0); // "paused" LED animation
 }
 
 // Homes the plotter then re-runs file selection.
@@ -675,7 +681,14 @@ bool readNextCommand(PlotCommand *cmd, bool *eof) {
     return false;
   }
 
-  cmd->penDown = (tag[0] == 'd');
+  bool isDown = (tag[0] == 'd' && tag[1] == 'o' && tag[2] == 'w' && tag[3] == 'n' && tag[4] == '\0');
+  bool isUp = (tag[0] == 'u' && tag[1] == 'p' && tag[2] == '\0');
+  if (!isDown && !isUp) {
+    *eof = false;
+    return false;
+  }
+
+  cmd->penDown = isDown;
   cmd->darkness = (uint8_t)constrain(darkness, 0, 255);
   *eof = false;
   return true;

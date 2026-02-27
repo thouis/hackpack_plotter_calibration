@@ -29,14 +29,6 @@ uint8_t calibrationSuccessBlinkToggles = 0;
 float autoCalibrationStartLeft = 0.0;
 float autoCalibrationStartRight = 0.0;
 
-void calibrationSetAllPixels(uint8_t r, uint8_t g, uint8_t b) {
-  pixels.clear();
-  for (uint8_t i = 0; i < pixels.numPixels(); i++) {
-    pixels.setPixelColor(i, pixels.Color(r, g, b));
-  }
-  pixels.show();
-}
-
 void calibrationEnterState(uint8_t nextState) {
   calibrationState = (CalibrationState)nextState;
   calibrationStateStartedMs = millis();
@@ -217,8 +209,7 @@ bool calibrationTick() {
 
     driveMotors(0, true);
     driveMotors(0, false);
-    pixels.clear();
-    pixels.show();
+    clearPixels();
     calibrationState = CAL_IDLE;
     return true;
 
@@ -233,11 +224,7 @@ bool calibrationTick() {
     }
 
     uint8_t brightness = 128 + 127 * sin(millis() / 300.0);
-    pixels.clear();
-    for (uint8_t i = 0; i < pixels.numPixels(); i++) {
-      pixels.setPixelColor(i, pixels.Color(brightness, brightness / 3, 0));
-    }
-    pixels.show();
+    showAllPixels(brightness, brightness / 3, 0);
     return true;
   }
 
@@ -252,11 +239,8 @@ bool calibrationTick() {
     if (millis() >= calibrationNextBlinkMs) {
       calibrationNextBlinkMs = millis() + calibrationStartBlinkMs;
       calibrationLightsOn = !calibrationLightsOn;
-      if (calibrationLightsOn) calibrationSetAllPixels(255, 100, 0);
-      else {
-        pixels.clear();
-        pixels.show();
-      }
+      if (calibrationLightsOn) showAllPixels(255, 100, 0);
+      else clearPixels();
     }
     return true;
 
@@ -291,11 +275,8 @@ bool calibrationTick() {
     if (millis() >= calibrationNextBlinkMs) {
       calibrationNextBlinkMs = millis() + calibrationPromptBlinkMs;
       calibrationLightsOn = !calibrationLightsOn;
-      if (calibrationLightsOn) calibrationSetAllPixels(0, 0, 255);
-      else {
-        pixels.clear();
-        pixels.show();
-      }
+      if (calibrationLightsOn) showAllPixels(0, 0, 255);
+      else clearPixels();
     }
     return true;
 
@@ -331,11 +312,8 @@ bool calibrationTick() {
     if (millis() >= calibrationNextBlinkMs) {
       calibrationNextBlinkMs = millis() + calibrationPromptBlinkMs;
       calibrationLightsOn = !calibrationLightsOn;
-      if (calibrationLightsOn) calibrationSetAllPixels(0, 0, 255);
-      else {
-        pixels.clear();
-        pixels.show();
-      }
+      if (calibrationLightsOn) showAllPixels(0, 0, 255);
+      else clearPixels();
     }
     return true;
 
@@ -354,11 +332,8 @@ bool calibrationTick() {
       calibrationNextBlinkMs = millis() + calibrationSuccessBlinkMs;
       calibrationLightsOn = !calibrationLightsOn;
       calibrationSuccessBlinkToggles++;
-      if (calibrationLightsOn) calibrationSetAllPixels(0, 255, 0);
-      else {
-        pixels.clear();
-        pixels.show();
-      }
+      if (calibrationLightsOn) showAllPixels(0, 255, 0);
+      else clearPixels();
     }
     if (calibrationSuccessBlinkToggles >= calibrationSuccessBlinkCount * 2) {
       calibrationState = CAL_IDLE;

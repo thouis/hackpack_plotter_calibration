@@ -37,8 +37,7 @@ void commitInitialStringLengthsFromPreset() {
 
 void flashSelectedFileLed(uint8_t fileIndex) {
   for (uint8_t i = 0; i < 3; i++) {
-    pixels.clear();
-    pixels.show();
+    clearPixels();
     pixels.setPixelColor(fileIndex + LED_FILE_OFFSET,
                          pixels.Color(LED_SELECT_FLASH_R, LED_SELECT_FLASH_G, LED_SELECT_FLASH_B));
     pixels.show();
@@ -122,7 +121,6 @@ void runUI() {
     greenButton.loop();
 
     if (buttonReleasedEvent(redButton, UI.sWasPressed)) {
-      UI.sWasPressed = false;
       UI.cursorPos += 1;
       UI.cursorPos %= FILE_NUM + 2;
     }
