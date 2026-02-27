@@ -41,7 +41,6 @@ void calibrationEnterState(uint8_t nextState) {
     stopAllMotors();
     UI.paused = false;
     UI.pWasPressed = false;
-    if (!myPen.attached()) myPen.attach(SERVOPIN);
     myPen.write(Pen.penUp);
     calibrationLightsOn = false;
     calibrationNextBlinkMs = 0;

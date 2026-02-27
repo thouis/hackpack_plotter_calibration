@@ -44,5 +44,3 @@ uint16_t calibrationStartBlinkMs = 250;     // start-confirmation blink cadence
 uint16_t calibrationHoldMs = 3000;          // red-button hold duration to start calibration
 uint8_t calibrationSuccessBlinkCount = 5;   // green success flashes after save
 uint16_t calibrationSuccessBlinkMs = 200;   // success flash on/off duration
-uint16_t calibrationLengthMm = 200;         // auto-calibration travel target (mm)
-uint16_t calibrationTimeoutMs = 5000;       // auto-calibration timeout (ms)

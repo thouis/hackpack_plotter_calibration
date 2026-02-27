@@ -128,12 +128,18 @@ Updated 2/27/2026
 // Canvas size presets (image centering is handled by penplot_preprocess.py) ---
 #define SMALL_WIDTH 500
 #define SMALL_INIT  260
+#define SMALL_DRAW_SIZE 250
+#define SMALL_CENTER_Y 300
 
 #define MED_WIDTH   750
 #define MED_INIT    500
+#define MED_DRAW_SIZE 375
+#define MED_CENTER_Y 350
 
 #define LARGE_WIDTH 1250
 #define LARGE_INIT  720
+#define LARGE_DRAW_SIZE 500
+#define LARGE_CENTER_Y 425
 
 // file list (base names without extension; .plt is appended on open) ----------
 const char* files[FILE_NUM] = {"1", "2", "3", "4", "5", "6"};
@@ -175,6 +181,9 @@ File plotFile; // current .plt command file
 struct canvas {
   uint16_t canvasWidth; // Distance between anchor points (mm)
   uint8_t setSize;
+  float drawWidth;      // drawing window width in mm
+  float drawHeight;     // drawing window height in mm
+  float drawCenterY;    // drawing window center depth from anchors in mm
 };
 
 // movement params-------------------------------------------
@@ -235,15 +244,15 @@ struct bot {
 
 struct PlotCommand {
   bool penDown;
-  float x;
-  float y;
+  uint16_t xNorm; // normalized x in [0,10000]
+  uint16_t yNorm; // normalized y in [0,10000]
   uint8_t darkness;
 };
 
 ///////////////////////////// INIT STRUCTS /////////////////////////////////////
 
 // canvas width (set from preset on first file selection), size preset index
-canvas Canvas = {0, bootSize};
+canvas Canvas = {0, bootSize, 0, 0, 0};
 // motor travel speed, draw speed
 motor Motor = {motorTravelSpeed, drawSpeed};
 // encoder spool diameter (mm), last update timestamp
@@ -344,8 +353,7 @@ void startSession() {
       needSelection = false;
     }
 
-    // Attach servo only after file selection; servo is not needed during UI.
-    myPen.attach(SERVOPIN);
+    // Servo stays attached during normal operation; ensure pen is up.
     myPen.write(Pen.penUp);
 
     // SD Card ----------------------------------------------------------
@@ -415,6 +423,8 @@ void setup() {
 
   delay(800);
   pixels.setBrightness(255);
+  myPen.attach(SERVOPIN);
+  myPen.write(Pen.penUp);
 
   loadCalibrationFromEEPROM();
   startSession();
@@ -512,12 +522,7 @@ void pollButtons() {
 
   if (buttonReleasedEvent(greenButton, UI.pWasPressed)) {
     UI.paused = !UI.paused; // toggle pause on release
-    if (UI.paused) {
-      myPen.detach();
-    } else {
-      myPen.attach(SERVOPIN); // if resume, light selected file
-      showFileSelectionLed();
-    }
+    if (!UI.paused) showFileSelectionLed();
   }
 }
 
@@ -636,7 +641,11 @@ void runPlotter() {
 
   Pen.isPenDown = cmd.penDown;
   Pen.darkness = cmd.darkness;
-  XYToLengths(cmd.x, cmd.y, Plotter.nextLengths);
+  float xMm = (cmd.xNorm / 10000.0) * Canvas.drawWidth +
+              (Canvas.canvasWidth * 0.5 - Canvas.drawWidth * 0.5);
+  float yMm = (cmd.yNorm / 10000.0) * Canvas.drawHeight +
+              (Canvas.drawCenterY - Canvas.drawHeight * 0.5);
+  XYToLengths(xMm, yMm, Plotter.nextLengths);
 
   if (!Pen.isPenDown) {
     myPen.write(Pen.penUp); // lift pen for travel moves
@@ -668,10 +677,32 @@ bool moveBot() {
   return driveTowardTarget(nextSpeeds);
 }
 
+void discardLineRemainder() {
+  while (true) {
+    int c = plotFile.read();
+    if (c < 0 || c == '\n') return;
+  }
+}
+
 bool readNextCommand(PlotCommand *cmd, bool *eof) {
-  char line[64];
+  char line[32];
   if (plotFile.fgets(line, sizeof(line)) <= 0) {
     *eof = true;
+    return false;
+  }
+  bool hasNewline = false;
+  for (uint8_t i = 0; i < sizeof(line); i++) {
+    if (line[i] == '\n') {
+      hasNewline = true;
+      break;
+    }
+    if (line[i] == '\0') break;
+  }
+  // Clean failure mode: if the line exceeds our fixed buffer, consume the
+  // remainder and treat this command as malformed.
+  if (!hasNewline) {
+    discardLineRemainder();
+    *eof = false;
     return false;
   }
 
@@ -690,7 +721,7 @@ bool readNextCommand(PlotCommand *cmd, bool *eof) {
 
   while (*p == ' ' || *p == '\t') p++;
   char *end = p;
-  cmd->x = strtod(p, &end);
+  long xNorm = strtol(p, &end, 10);
   if (end == p) {
     *eof = false;
     return false;
@@ -699,7 +730,7 @@ bool readNextCommand(PlotCommand *cmd, bool *eof) {
 
   while (*p == ' ' || *p == '\t') p++;
   end = p;
-  cmd->y = strtod(p, &end);
+  long yNorm = strtol(p, &end, 10);
   if (end == p) {
     *eof = false;
     return false;
@@ -712,8 +743,14 @@ bool readNextCommand(PlotCommand *cmd, bool *eof) {
     *eof = false;
     return false;
   }
+  if (xNorm < 0 || xNorm > 10000 || yNorm < 0 || yNorm > 10000) {
+    *eof = false;
+    return false;
+  }
 
   cmd->penDown = (tag == 'd');
+  cmd->xNorm = (uint16_t)xNorm;
+  cmd->yNorm = (uint16_t)yNorm;
   cmd->darkness = (uint8_t)constrain(darkness, 0, 255);
   *eof = false;
   return true;

@@ -8,16 +8,25 @@ void applyCanvasPreset(uint8_t sizePreset) {
   switch (sizePreset) {
   case 0:
     Canvas.canvasWidth = SMALL_WIDTH - 80;
+    Canvas.drawWidth = SMALL_DRAW_SIZE;
+    Canvas.drawHeight = SMALL_DRAW_SIZE;
+    Canvas.drawCenterY = SMALL_CENTER_Y;
     Plotter.initStringLengths[0] = SMALL_INIT;
     Plotter.initStringLengths[1] = SMALL_INIT;
     break;
   case 1:
     Canvas.canvasWidth = MED_WIDTH - 80;
+    Canvas.drawWidth = MED_DRAW_SIZE;
+    Canvas.drawHeight = MED_DRAW_SIZE;
+    Canvas.drawCenterY = MED_CENTER_Y;
     Plotter.initStringLengths[0] = MED_INIT;
     Plotter.initStringLengths[1] = MED_INIT;
     break;
   case 2:
     Canvas.canvasWidth = LARGE_WIDTH - 80;
+    Canvas.drawWidth = LARGE_DRAW_SIZE;
+    Canvas.drawHeight = LARGE_DRAW_SIZE;
+    Canvas.drawCenterY = LARGE_CENTER_Y;
     Plotter.initStringLengths[0] = LARGE_INIT;
     Plotter.initStringLengths[1] = LARGE_INIT;
     break;
