@@ -238,11 +238,6 @@ bool stringLengthsSet = false;
 
 // Calibration runtime state
 bool calibrated = false;
-bool calibrating = false;
-float calibrationStartLeft = 0.0;
-float calibrationStartRight = 0.0;
-uint32_t calibrationStartTime = 0;
-uint32_t nextCalibLedUpdate = 0;
 uint32_t redPressStart = 0; // millis() when red button was pressed
 bool redHoldFired = false;  // true once 3s hold has dispatched calibration
 #pragma endregion STRUCTS
@@ -591,6 +586,9 @@ void pollButtons() {
   redButton.loop(); // MUST call the loop() first
   greenButton.loop();
 
+  // Calibration state machine owns button semantics while active.
+  if (calibrationIsBusy()) return;
+
   if (redButton.isPressed()) {
     UI.sWasPressed = true;
     redPressStart = millis();
@@ -601,7 +599,7 @@ void pollButtons() {
   if (UI.sWasPressed && !redHoldFired && (millis() - redPressStart >= calibrationHoldMs)) {
     redHoldFired = true;
     UI.sWasPressed = false; // suppress restart on later release
-    runMotorCalibration();
+    beginManualCalibration();
     return;
   }
 
@@ -718,86 +716,8 @@ void restart(bool homeFirst) {
 /////////////////////////// Plotter Run Functions //////////////////////////////
 // Reads one command at a time from the .plt file and drives the motors.
 void runPlotter() {
-
-  // Determine motor winding direction before drawing when EEPROM does not
-  // contain a valid persisted calibration yet.
-  if (!calibrated) {
-    if (!calibrating) {
-      calibrating = true;
-      calibrationStartTime = millis();
-      nextCalibLedUpdate   = 0;
-      updateStringLength();
-      calibrationStartLeft  = Plotter.currentLengths[0];
-      calibrationStartRight = Plotter.currentLengths[1];
-
-      myPen.write(Pen.penUp); // raise pen before moving
-      // Drive both motors in what we believe is the positive (lengthening) direction.
-      driveMotors(drawSpeed, true);  // left
-      driveMotors(drawSpeed, false); // right
-      return;
-    } else {
-      // Timeout: a motor is likely stalled. Halt and flash amber error.
-      if (millis() - calibrationStartTime > (uint32_t)calibrationTimeoutMs) {
-        driveMotors(0, true);
-        driveMotors(0, false);
-        while (true) {
-          redButton.loop();
-          if (redButton.isPressed()) UI.sWasPressed = true;
-          if (redButton.isReleased() && UI.sWasPressed) {
-            UI.sWasPressed = false;
-            calibrating = false;
-            restart(true);
-            return;
-          }
-          uint8_t brightness = 128 + 127 * sin(millis() / 300.0);
-          pixels.clear();
-          for (uint8_t i = 0; i < pixels.numPixels(); i++) {
-            pixels.setPixelColor(i, pixels.Color(brightness, brightness / 3, 0));
-          }
-          pixels.show();
-        }
-      }
-
-      // Spinning amber dot while calibration is in progress.
-      if (millis() > nextCalibLedUpdate) {
-        nextCalibLedUpdate = millis() + 80;
-        uint8_t ledPos = (millis() / 80) % pixels.numPixels();
-        pixels.clear();
-        pixels.setPixelColor(ledPos, pixels.Color(255, 100, 0));
-        pixels.show();
-      }
-
-      updateStringLength();
-      // Wait until both motors have moved far enough to read direction reliably.
-      if ((abs(Plotter.currentLengths[0] - calibrationStartLeft)  < calibrationLengthMm) ||
-          (abs(Plotter.currentLengths[1] - calibrationStartRight) < calibrationLengthMm)) {
-        return;
-      } else {
-        driveMotors(0, true);  // stop left
-        driveMotors(0, false); // stop right
-        flipLeftMotor  = (Plotter.currentLengths[0] - calibrationStartLeft  < 0);
-        flipRightMotor = (Plotter.currentLengths[1] - calibrationStartRight < 0);
-        calibrated = true;
-
-        // Home back to the start position now that winding direction is known.
-        Plotter.nextLengths[0] = Plotter.initStringLengths[0];
-        Plotter.nextLengths[1] = Plotter.initStringLengths[1];
-        while (moveBot()) {   // blocking home
-          if (pollBlockingControls()) {
-            driveMotors(0, true);
-            driveMotors(0, false);
-            restart(true);
-            return;
-          }
-        }
-        driveMotors(0, true);
-        driveMotors(0, false);
-        pixels.clear();
-        pixels.show();
-        return;
-      }
-    }
-  }
+  // Manual and auto calibration are handled by a dedicated state machine.
+  if (calibrationTick()) return;
     
   // Still moving toward current target — keep driving.
   if (moveBot()) return;
