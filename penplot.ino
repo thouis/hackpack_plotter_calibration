@@ -109,6 +109,21 @@ Updated 2/27/2026
 #define EEPROM_ADDR_FLIP_R 1
 #define EEPROM_ADDR_FLIP_L 2
 #define EEPROM_ADDR_MAGIC2 3
+// UI/LED timing and color constants
+#define UI_CURSOR_FPS_MS 33
+#define UI_SELECT_FLASH_MS 300
+#define START_ERROR_PULSE_MS 500
+#define HOMING_LED_STEP_MS 100
+#define RESTART_POST_HOME_DELAY_MS 100
+#define LED_FILE_IDLE_R 100
+#define LED_FILE_IDLE_G 0
+#define LED_FILE_IDLE_B 100
+#define LED_FILE_TRAIL_R 5
+#define LED_FILE_TRAIL_G 1
+#define LED_FILE_TRAIL_B 5
+#define LED_SELECT_FLASH_R 0
+#define LED_SELECT_FLASH_G 255
+#define LED_SELECT_FLASH_B 0
 
 // Canvas size presets (image centering is handled by penplot_preprocess.py) ---
 #define SMALL_WIDTH 500
@@ -218,6 +233,13 @@ struct bot {
   float initStringLengths[2]; // {Left, Right} robot's startup position
 };
 
+struct PlotCommand {
+  bool penDown;
+  float x;
+  float y;
+  uint8_t darkness;
+};
+
 ///////////////////////////// INIT STRUCTS /////////////////////////////////////
 
 // canvas width (set from preset on first file selection), size preset index
@@ -256,6 +278,22 @@ void tcaselect(uint8_t i) {
   Wire.endTransmission();
 }
 
+bool buttonReleasedEvent(ezButton &button, bool &wasPressed) {
+  if (button.isPressed()) wasPressed = true;
+  if (button.isReleased() && wasPressed) {
+    wasPressed = false;
+    return true;
+  }
+  return false;
+}
+
+void showFileSelectionLed() {
+  pixels.clear();
+  pixels.setPixelColor(UI.cursorPos + LED_FILE_OFFSET,
+                       pixels.Color(LED_FILE_IDLE_R, LED_FILE_IDLE_G, LED_FILE_IDLE_B));
+  pixels.show();
+}
+
 // Error prompt during startup failures.
 // Returns true for green (retry), false for red (reselect file/menu).
 bool waitForStartErrorAction(uint8_t errorPixel) {
@@ -266,7 +304,7 @@ bool waitForStartErrorAction(uint8_t errorPixel) {
     if (greenButton.isReleased()) return true;
     if (redButton.isReleased()) return false;
 
-    int sinwave = 255 * (0.5 + 0.5 * sin(millis() / 500.0));
+    int sinwave = 255 * (0.5 + 0.5 * sin(millis() / START_ERROR_PULSE_MS));
     pixels.clear();
     pixels.setPixelColor(errorPixel, pixels.Color(sinwave, 0, 0));
     pixels.show();
@@ -274,156 +312,7 @@ bool waitForStartErrorAction(uint8_t errorPixel) {
 }
 
 ////////////////////////////////// UI /////////////////////////////////////
-// Enters this loop first. Prompts users to the use buttons to select a file, or
-// edit settings before running the plotter.
-void runUI() {
-  while (UI.selectMode) {
-    redButton.loop(); // MUST call the loop() each iteration to update button
-    greenButton.loop();
-
-    // check for scroll/cancel (red) button press and release
-    if (redButton.isPressed()) {
-      UI.sWasPressed = true;
-    }
-    if (redButton.isReleased() && UI.sWasPressed) {
-      UI.sWasPressed = false;
-      UI.cursorPos += 1;            // cycle thru menu
-      UI.cursorPos %= FILE_NUM + 2; // wrap back after the draw settings
-    }
-
-    // check for choose/pause (green) button press and release
-    if (greenButton.isPressed()) {
-      UI.pWasPressed = true;
-    }
-
-    if (greenButton.isReleased() && UI.pWasPressed) {
-      // if hit choose on size icon
-      if (UI.cursorPos == FILE_NUM) { // if size preset selection
-        pixels.clear();
-
-        Canvas.setSize += 1; // change size
-        Canvas.setSize %= 3;
-        switch (Canvas.setSize) {
-        case 0:
-          pixels.setPixelColor(LED_SIZE_ICON, pixels.Color(0, 255, 0)); // green, small
-          break;
-        case 1:
-          pixels.setPixelColor(LED_SIZE_ICON, pixels.Color(255, 180, 0)); // yellow, med
-          break;
-        case 2:
-          pixels.setPixelColor(LED_SIZE_ICON, pixels.Color(255, 0, 0)); // red, large
-          break;
-        default:
-          break;
-        }
-        pixels.show();
-      }
-
-      // if hit choose on pen icon
-      else if (UI.cursorPos == FILE_NUM + 1) { // pen movement style selection
-        pixels.clear();
-
-        penStyle += 1;
-        penStyle %= 4;
-        pixels.show();
-      }
-
-      // otherwise, we've hit choose on a file number
-      else {
-        UI.pWasPressed = false; // ensure not paused
-        UI.selectMode = false;  // Exit UI loop with this flag
-
-        for (uint8_t i = 0; i < 3; i++) { // flash selected pixel green
-          pixels.clear();
-          pixels.show();
-          pixels.setPixelColor(UI.cursorPos + LED_FILE_OFFSET, pixels.Color(0, 255, 0));
-          pixels.show();
-          delay(300);
-          pixels.setPixelColor(UI.cursorPos + LED_FILE_OFFSET, pixels.Color(0, 0, 0));
-          pixels.show();
-          delay(300);
-        }
-        if (!stringLengthsSet) {
-          stringLengthsSet = true;
-          switch (Canvas.setSize) {
-          case 0:
-            Canvas.canvasWidth = SMALL_WIDTH - 80;
-            Plotter.initStringLengths[0] = SMALL_INIT;
-            Plotter.initStringLengths[1] = SMALL_INIT;
-            break;
-          case 1:
-            Canvas.canvasWidth = MED_WIDTH - 80;
-            Plotter.initStringLengths[0] = MED_INIT;
-            Plotter.initStringLengths[1] = MED_INIT;
-            break;
-          case 2:
-            Canvas.canvasWidth = LARGE_WIDTH - 80;
-            Plotter.initStringLengths[0] = LARGE_INIT;
-            Plotter.initStringLengths[1] = LARGE_INIT;
-            break;
-          default:
-            break;
-          }
-        }
-      }
-    }
-
-    // Throttle LED updates to ~30 fps (33 ms) to reduce NeoPixel interrupt load.
-    static uint32_t lastLedUpdate = 0;
-    if (millis() - lastLedUpdate >= 33) {
-      lastLedUpdate = millis();
-
-      // Blink cursor LED purple if over file
-      if (UI.cursorPos < FILE_NUM) {
-        int col = 255 * (0.5 + 0.5 * sin(millis() / 300.0));
-        pixels.clear();
-        pixels.setPixelColor(UI.cursorPos + LED_FILE_OFFSET, pixels.Color(col, 0, col));
-        pixels.show();
-      }
-      // change cursor LED's color to select sizes
-      else if (UI.cursorPos == FILE_NUM) {
-        int col = 255;
-        pixels.clear();
-        switch (Canvas.setSize) {
-        case 0:
-          pixels.setPixelColor(LED_SIZE_ICON, pixels.Color(0, col, 0));
-          break;
-        case 1:
-          pixels.setPixelColor(LED_SIZE_ICON, pixels.Color(col, 180, 0));
-          break;
-        case 2:
-          pixels.setPixelColor(LED_SIZE_ICON, pixels.Color(col, 0, 0));
-          break;
-        default:
-          break;
-        }
-        pixels.show();
-      }
-      // change cursor LED's color to select pen style
-      else {
-        int col = 255;
-        pixels.clear();
-        switch (penStyle) {
-        case 0:
-          pixels.setPixelColor(LED_STYLE_ICON, pixels.Color(col, 0, 0));
-          break;
-        case 1:
-          pixels.setPixelColor(LED_STYLE_ICON, pixels.Color(0, col, 0));
-          break;
-        case 2:
-          pixels.setPixelColor(LED_STYLE_ICON, pixels.Color(0, 0, col));
-          break;
-        case 3:
-          pixels.setPixelColor(LED_STYLE_ICON, pixels.Color(col, col, col));
-          break;
-        default:
-          break;
-        }
-        pixels.show();
-      }
-    }
-  }
-}
+// runUI() is implemented in ui.ino to keep menu logic isolated.
 
 // Runs after each file selection (on boot and after restart).
 // Re-opens SD card, re-zeroes encoders, and prepares the first move target.
@@ -469,10 +358,12 @@ void startSession() {
   Plotter.nextLengths[0] = Plotter.initStringLengths[0];
   Plotter.nextLengths[1] = Plotter.initStringLengths[1];
 
+  pixels.clear();
   for (uint8_t i = LED_FILE_OFFSET; i < LED_FILE_OFFSET + UI.cursorPos; i++) {
-    pixels.setPixelColor(i, pixels.Color(5, 1, 5));
+    pixels.setPixelColor(i, pixels.Color(LED_FILE_TRAIL_R, LED_FILE_TRAIL_G, LED_FILE_TRAIL_B));
   }
-  pixels.setPixelColor(LED_FILE_OFFSET + UI.cursorPos, pixels.Color(100, 0, 100));
+  pixels.setPixelColor(LED_FILE_OFFSET + UI.cursorPos,
+                       pixels.Color(LED_FILE_IDLE_R, LED_FILE_IDLE_G, LED_FILE_IDLE_B));
   pixels.show();
 }
 
@@ -537,23 +428,15 @@ bool pollBlockingControls() {
   redButton.loop();
   greenButton.loop();
 
-  if (redButton.isPressed()) UI.sWasPressed = true;
-  if (redButton.isReleased() && UI.sWasPressed) {
-    UI.sWasPressed = false;
+  if (buttonReleasedEvent(redButton, UI.sWasPressed)) {
     UI.pWasPressed = false;
     UI.paused = false;
     return true; // reset requested
   }
 
-  if (greenButton.isPressed()) UI.pWasPressed = true;
-  if (greenButton.isReleased() && UI.pWasPressed) {
-    UI.pWasPressed = false;
+  if (buttonReleasedEvent(greenButton, UI.pWasPressed)) {
     UI.paused = !UI.paused; // pause/unpause while blocking
-    if (!UI.paused) {
-      pixels.clear();
-      pixels.setPixelColor(UI.cursorPos + LED_FILE_OFFSET, pixels.Color(100, 0, 100));
-      pixels.show();
-    }
+    if (!UI.paused) showFileSelectionLed();
   }
 
   while (UI.paused) {
@@ -561,20 +444,14 @@ bool pollBlockingControls() {
     redButton.loop();
     greenButton.loop();
 
-    if (redButton.isPressed()) UI.sWasPressed = true;
-    if (redButton.isReleased() && UI.sWasPressed) {
-      UI.sWasPressed = false;
+    if (buttonReleasedEvent(redButton, UI.sWasPressed)) {
       UI.paused = false;
       return true;
     }
 
-    if (greenButton.isPressed()) UI.pWasPressed = true;
-    if (greenButton.isReleased() && UI.pWasPressed) {
-      UI.pWasPressed = false;
+    if (buttonReleasedEvent(greenButton, UI.pWasPressed)) {
       UI.paused = false;
-      pixels.clear();
-      pixels.setPixelColor(UI.cursorPos + LED_FILE_OFFSET, pixels.Color(100, 0, 100));
-      pixels.show();
+      showFileSelectionLed();
       break;
     }
   }
@@ -603,25 +480,18 @@ void pollButtons() {
     return;
   }
 
-  if (redButton.isReleased() && UI.sWasPressed) {
-    UI.sWasPressed = false;
+  if (buttonReleasedEvent(redButton, UI.sWasPressed)) {
     restart(true); // restart on release
     return;
   }
 
-  if (greenButton.isPressed()) {
-    UI.pWasPressed = true;
-  }
-  if (greenButton.isReleased() && UI.pWasPressed) {
-    UI.pWasPressed = false;
+  if (buttonReleasedEvent(greenButton, UI.pWasPressed)) {
     UI.paused = !UI.paused; // toggle pause on release
     if (UI.paused) {
       myPen.detach();
     } else {
       myPen.attach(SERVOPIN); // if resume, light selected file
-      pixels.clear();
-      pixels.setPixelColor(UI.cursorPos + LED_FILE_OFFSET, pixels.Color(100, 0, 100));
-      pixels.show();
+      showFileSelectionLed();
     }
   }
 }
@@ -673,7 +543,7 @@ void restart(bool homeFirst) {
         return;
       }
       if (millis() > nextUpdate) { // animate homing light effect
-        nextUpdate = millis() + 100;
+        nextUpdate = millis() + HOMING_LED_STEP_MS;
         pixels.clear();
         pixels.setPixelColor(lightPos, pixels.Color(0, 255, 0));
         lightPos--;
@@ -704,7 +574,7 @@ void restart(bool homeFirst) {
     Plotter.initStringLengths[1] = Plotter.currentLengths[1];
   }
 
-  delay(100);
+  delay(RESTART_POST_HOME_DELAY_MS);
   startSession();
 }
 #pragma endregion RUN_BUTTONS
@@ -723,21 +593,17 @@ void runPlotter() {
   if (moveBot()) return;
 
   // Target reached — read and execute the next command.
-  char line[64];
-  if (plotFile.fgets(line, sizeof(line)) <= 0) {
+  PlotCommand cmd;
+  bool eof = false;
+  if (!readNextCommand(&cmd, &eof)) {
+    if (!eof) return; // malformed line: ignore and keep streaming
     restart(false); // end of file: done drawing
     return;
   }
 
-  char tag[5];
-  float x, y;
-  int darkness;
-  if (sscanf(line, "%4s %f %f %d", tag, &x, &y, &darkness) != 4) return;
-
-  Pen.isPenDown = (tag[0] == 'd'); // 'down' vs 'up'
-  Pen.darkness  = (uint8_t)constrain(darkness, 0, 255);
-
-  XYToLengths(x, y, Plotter.nextLengths);
+  Pen.isPenDown = cmd.penDown;
+  Pen.darkness = cmd.darkness;
+  XYToLengths(cmd.x, cmd.y, Plotter.nextLengths);
 
   if (!Pen.isPenDown) {
     myPen.write(Pen.penUp); // lift pen for travel moves
@@ -756,42 +622,72 @@ bool moveBot() {
 
   // Run the ink style only when the pen is supposed to be drawing and the robot
   // has arrived within epsilon of its target pixel position.
-  bool atTarget = Pen.isPenDown &&
-                  abs(Plotter.currentLengths[0] - Plotter.nextLengths[0]) < epsilon &&
-                  abs(Plotter.currentLengths[1] - Plotter.nextLengths[1]) < epsilon;
+  bool atTarget = isAtTargetForPenStyle();
 
   // Get motor speeds
   getSpeeds(Plotter.nextLengths[0], Plotter.nextLengths[1], nextSpeeds);
 
-  if (atTarget) {
-    switch (penStyle) { // run pen movements
-    case 0:
-      movePen();
-      break;
-    case 1:
-      movePen2();
-      break;
-    case 2:
-      movePen3();
-      break;
-    case 3:
-      movePen4();
-      break;
-    default:
-      break;
-    }
-  }
+  updatePenAtTarget(atTarget);
 
   // Drive motors even when atTarget: getSpeeds() returns near-zero values
   // that hold the robot's position with micro-corrections while the pen
   // style runs. This is intentional, not a mistake.
+  return driveTowardTarget(nextSpeeds);
+}
+
+bool readNextCommand(PlotCommand *cmd, bool *eof) {
+  char line[64];
+  if (plotFile.fgets(line, sizeof(line)) <= 0) {
+    *eof = true;
+    return false;
+  }
+
+  char tag[5];
+  int darkness;
+  if (sscanf(line, "%4s %f %f %d", tag, &cmd->x, &cmd->y, &darkness) != 4) {
+    *eof = false;
+    return false;
+  }
+
+  cmd->penDown = (tag[0] == 'd');
+  cmd->darkness = (uint8_t)constrain(darkness, 0, 255);
+  *eof = false;
+  return true;
+}
+
+bool isAtTargetForPenStyle() {
+  return Pen.isPenDown &&
+         abs(Plotter.currentLengths[0] - Plotter.nextLengths[0]) < epsilon &&
+         abs(Plotter.currentLengths[1] - Plotter.nextLengths[1]) < epsilon;
+}
+
+void updatePenAtTarget(bool atTarget) {
+  if (!atTarget) return;
+  switch (penStyle) {
+  case 0:
+    movePen();
+    break;
+  case 1:
+    movePen2();
+    break;
+  case 2:
+    movePen3();
+    break;
+  case 3:
+    movePen4();
+    break;
+  default:
+    break;
+  }
+}
+
+bool driveTowardTarget(int *nextSpeeds) {
   driveMotors(nextSpeeds[0], true);  // left
   bool posLReached = (abs(Plotter.currentLengths[0] - Plotter.nextLengths[0]) < epsilon);
 
   driveMotors(nextSpeeds[1], false); // right
   bool posRReached = (abs(Plotter.currentLengths[1] - Plotter.nextLengths[1]) < epsilon);
 
-  // Returns true while either motor still needs to move.
   return !(posLReached && posRReached);
 }
 
