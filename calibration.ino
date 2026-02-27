@@ -104,6 +104,7 @@ void calibrationEnterState(uint8_t nextState) {
 }
 
 void loadCalibrationFromEEPROM() {
+  hasEepromCalibration = false;
   if (EEPROM.read(EEPROM_ADDR_MAGIC) != EEPROM_MAGIC_BYTE_A ||
       EEPROM.read(EEPROM_ADDR_MAGIC2) != EEPROM_MAGIC_BYTE_B) {
     return;
@@ -117,6 +118,7 @@ void loadCalibrationFromEEPROM() {
 
   flipRightMotor = (rawFlipR == 1);
   flipLeftMotor = (rawFlipL == 1);
+  hasEepromCalibration = true;
   calibrationState = CAL_IDLE;
 }
 
@@ -125,6 +127,8 @@ void saveCalibrationToEEPROM() {
   EEPROM.update(EEPROM_ADDR_FLIP_R, flipRightMotor ? 1 : 0);
   EEPROM.update(EEPROM_ADDR_FLIP_L, flipLeftMotor ? 1 : 0);
   EEPROM.update(EEPROM_ADDR_MAGIC2, EEPROM_MAGIC_BYTE_B);
+  hasEepromCalibration = true;
+  updateCalibrationStatusLed();
 }
 
 void beginManualCalibration() {

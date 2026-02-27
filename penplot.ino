@@ -277,6 +277,7 @@ bool stringLengthsSet = false;
 uint32_t redPressStart = 0; // millis() when red button was pressed
 bool redHoldFired = false;  // true once 3s hold has dispatched calibration
 bool drawingCompleteHold = false; // latched true after EOF until reset/power cycle
+bool hasEepromCalibration = false; // true when valid motor calibration was loaded/saved
 #pragma endregion STRUCTS
 
 //////////////////////////////////////////////////
@@ -374,6 +375,7 @@ void setup() {
   pinMode(SERVOPIN, OUTPUT);
   pinMode(PAUSEPIN, INPUT_PULLUP);
   pinMode(CURSORPIN, INPUT_PULLUP);
+  pinMode(LED_BUILTIN, OUTPUT);
 
   Wire.begin();
   pixels.begin();
@@ -398,6 +400,7 @@ void setup() {
   myPen.write(Pen.penUp);
 
   loadCalibrationFromEEPROM();
+  updateCalibrationStatusLed();
   startSession();
 }
 #pragma endregion SETUP_FUNCTIONS
@@ -460,6 +463,11 @@ void showFileSelectionLed() {
   pixels.setPixelColor(UI.cursorPos + LED_FILE_OFFSET,
                        pixels.Color(LED_FILE_IDLE_R, LED_FILE_IDLE_G, LED_FILE_IDLE_B));
   pixels.show();
+}
+
+void updateCalibrationStatusLed() {
+  // Nano onboard LED is single-color (not RGB): on = calibrated, off = not calibrated.
+  digitalWrite(LED_BUILTIN, hasEepromCalibration ? HIGH : LOW);
 }
 #pragma endregion UTILITIES
 

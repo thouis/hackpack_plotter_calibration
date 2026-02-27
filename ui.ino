@@ -130,10 +130,26 @@ void handleUiSelection() {
 // edit settings before running the plotter.
 void runUI() {
   uint32_t lastLedUpdate = 0;
+  redHoldFired = false;
 
   while (UI.selectMode) {
     redButton.loop();
     greenButton.loop();
+
+    if (calibrationTick()) continue;
+
+    if (redButton.isPressed()) {
+      UI.sWasPressed = true;
+      redPressStart = millis();
+      redHoldFired = false;
+    }
+
+    if (UI.sWasPressed && !redHoldFired && (millis() - redPressStart >= calibrationHoldMs)) {
+      redHoldFired = true;
+      UI.sWasPressed = false; // suppress cursor-advance on release
+      beginManualCalibration();
+      continue;
+    }
 
     if (buttonReleasedEvent(redButton, UI.sWasPressed)) {
       UI.cursorPos += 1;
