@@ -3,7 +3,7 @@
 ## Overview
 Motor and encoder direction flags are calibrated interactively and persisted in EEPROM.
 
-- Hold the red button for 3 seconds during a session to start calibration.
+- Upload and run the standalone `calibration/calibration.ino` sketch to start calibration.
 - Calibration asks whether each motor move made its string longer.
 - A post-calibration verify step then drives both motors in logical "spool out"
   for 0.5s and confirms computed string lengths increased.
@@ -21,9 +21,9 @@ Motor and encoder direction flags are calibrated interactively and persisted in 
 
 Writes use `EEPROM.update()` so unchanged values are not re-written.
 
-## Calibration Flow (Red Button Hold)
+## Calibration Flow (Standalone Sketch)
 
-1. Hold red button for 3 seconds.
+1. Upload and run `calibration/calibration.ino`.
 2. All LEDs flash amber until green is pressed/held (start confirmation).
 3. Right motor plays out for 1.0s.
 4. LEDs flash blue while waiting for input:
@@ -37,10 +37,10 @@ Writes use `EEPROM.update()` so unchanged values are not re-written.
    - All red flash = verify fail
 9. On verify pass, save all four flip flags to EEPROM.
 10. LEDs blink green 5 times.
-11. Robot restarts without homing (`restart(false)`).
+11. Calibration sketch returns to idle state.
 
 If encoder movement is too small to trust (`calibrationMinEncoderDeltaCounts`) or
-verify fails, calibration does not save and restarts without homing.
+verify fails, calibration does not save and returns to idle.
 
 ## Boot Behavior
 

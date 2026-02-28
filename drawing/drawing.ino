@@ -31,9 +31,9 @@ plot files.
 The config.h file contains tuning variables for motor behaviour, servo positions,
 pen timing, and encoder orientation.
 
-Motor winding direction is calibrated once via an interactive mode: hold the Red
-button for 3 seconds during a session. The result is saved to EEPROM and loaded
-on every boot. See CALIBRATION.md for details.
+Motor/encoder direction can be calibrated with the standalone calibration sketch.
+On boot this sketch attempts to load EEPROM calibration; if unavailable or invalid,
+it falls back to defaults in config.h. See CALIBRATION.md for details.
 
 Updated 2/27/2026
 */
@@ -254,9 +254,6 @@ bot Plotter = {{0}, {0}, {0}, {0}};
 // True once initStringLengths has been set from the preset on first file selection.
 bool stringLengthsSet = false;
 
-// Calibration runtime state
-uint32_t redPressStart = 0; // millis() when red button was pressed
-bool redHoldFired = false;  // true once 3s hold has dispatched calibration
 bool drawingCompleteHold = false; // latched true after EOF until reset/power cycle
 #pragma endregion STRUCTS
 
@@ -395,6 +392,26 @@ void setup() {
 }
 #pragma endregion SETUP_FUNCTIONS
 
+void loadCalibrationFromEEPROM() {
+  if (EEPROM.read(EEPROM_ADDR_MAGIC) != EEPROM_MAGIC_BYTE_A ||
+      EEPROM.read(EEPROM_ADDR_MAGIC2) != EEPROM_MAGIC_BYTE_B) {
+    return; // keep config.h defaults
+  }
+
+  uint8_t rawFlipR = EEPROM.read(EEPROM_ADDR_FLIP_R);
+  uint8_t rawFlipL = EEPROM.read(EEPROM_ADDR_FLIP_L);
+  uint8_t rawFlipEncR = EEPROM.read(EEPROM_ADDR_FLIP_ENC_R);
+  uint8_t rawFlipEncL = EEPROM.read(EEPROM_ADDR_FLIP_ENC_L);
+  if ((rawFlipR > 1) || (rawFlipL > 1) || (rawFlipEncR > 1) || (rawFlipEncL > 1)) {
+    return; // keep config.h defaults
+  }
+
+  flipRightMotor = (rawFlipR == 1);
+  flipLeftMotor = (rawFlipL == 1);
+  flipRightEncoder = (rawFlipEncR == 1);
+  flipLeftEncoder = (rawFlipEncL == 1);
+}
+
 //////////////////////////////////////////////////
 //  LOOP //
 //////////////////////////////////////////////////
@@ -500,22 +517,7 @@ void pollButtons() {
   redButton.loop(); // MUST call the loop() first
   greenButton.loop();
 
-  // Calibration state machine owns button semantics while active.
-  if (calibrationIsBusy()) return;
-
-  if (redButton.isPressed()) {
-    UI.sWasPressed = true;
-    redPressStart = millis();
-    redHoldFired = false;
-  }
-
-  // Hold red for 3 seconds to run interactive motor calibration.
-  if (UI.sWasPressed && !redHoldFired && (millis() - redPressStart >= calibrationHoldMs)) {
-    redHoldFired = true;
-    UI.sWasPressed = false; // suppress restart on later release
-    beginManualCalibration();
-    return;
-  }
+  if (redButton.isPressed()) UI.sWasPressed = true;
 
   if (buttonReleasedEvent(redButton, UI.sWasPressed)) {
     restart(true); // restart on release
@@ -632,9 +634,6 @@ void restart(bool homeFirst) {
 /////////////////////////// Plotter Run Functions //////////////////////////////
 // Reads one command at a time from the .plt file and drives the motors.
 void runPlotter() {
-  // Manual and auto calibration are handled by a dedicated state machine.
-  if (calibrationTick()) return;
-    
   // Still moving toward current target — keep driving.
   if (moveBot()) return;
 

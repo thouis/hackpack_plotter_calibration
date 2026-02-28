@@ -19,7 +19,6 @@ If you are new to this codebase, start with:
 
 - `drawing/`
   - `drawing.ino`: main SD-card drawing firmware
-  - `calibration.ino`: calibration routines used by drawing firmware
   - `ui.ino`: menu/LED/button UI routines
   - `config.h`: tunable constants
 - `calibration/`
@@ -101,6 +100,7 @@ Where plot files come from:
 Calibration integration:
 
 - Drawing firmware consumes EEPROM calibration flags.
+- Drawing firmware no longer runs an in-sketch calibration flow.
 - If calibration is wrong, drawing will still run but geometry/path direction can be incorrect.
 
 Use workflow (recommended):
