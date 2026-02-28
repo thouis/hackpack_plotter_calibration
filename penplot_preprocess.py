@@ -4,13 +4,13 @@ penplot_preprocess.py
 
 Converts an image to pen plotter commands for the two-string wall plotter.
 
-Output format (one command per pixel):
-    u XNORM YNORM DDD
-    d XNORM YNORM DDD
+Output format:
+    u XNORM YNORM
+    d XNORM YNORM
 
 - XNORM and YNORM are integer normalized coordinates in [0, 10000].
-- DDD is ink darkness [0=white, 255=black].
-- The first command is always 'u' so the robot travels to the start point.
+- 'u' lifts pen and travels to the point.
+- 'd' lowers pen and draws while moving to the point.
 """
 
 import argparse
@@ -21,35 +21,68 @@ import matplotlib.pyplot as plt
 import matplotlib.collections as mc
 
 
-def pixel_darkness(r, g, b):
-    # ITU-R BT.601 luminance weights for perceptually correct greyscale.
+def is_ink_pixel(r, g, b, threshold):
+    # Binary mask only (no grayscale output): darker-than-threshold counts as ink.
     lum = int(round(0.299 * r + 0.587 * g + 0.114 * b))
-    return 255 - lum
+    return (255 - lum) > threshold
 
 
-def to_norm(idx, span):
+def to_norm_x(idx, span):
     if span <= 1:
-        return 0
-    return int(round(idx * 10000.0 / (span - 1)))
+        return 5000
+    # Use 75% width, centered: X in [0.125, 0.875].
+    return int(round(1250 + idx * 7500.0 / (span - 1)))
+
+
+def to_norm_y(idx, span):
+    if span <= 1:
+        return 4750
+    # Use 75% height while keeping drawing higher: Y in [0.10, 0.85].
+    return int(round(1000 + idx * 7500.0 / (span - 1)))
+
+
+def _row_runs(mask_row, reverse=False):
+    runs = []
+    n = len(mask_row)
+    if not reverse:
+        i = 0
+        while i < n:
+            if not mask_row[i]:
+                i += 1
+                continue
+            start = i
+            while i + 1 < n and mask_row[i + 1]:
+                i += 1
+            end = i
+            runs.append((start, end))
+            i += 1
+        return runs
+
+    i = n - 1
+    while i >= 0:
+        if not mask_row[i]:
+            i -= 1
+            continue
+        start = i
+        while i - 1 >= 0 and mask_row[i - 1]:
+            i -= 1
+        end = i
+        runs.append((start, end))
+        i -= 1
+    return runs
 
 
 def generate_commands(img, threshold):
     w, h = img.size
     px = img.load()
 
-    first = True
     for row in range(h):
-        cols = range(w) if row % 2 == 0 else range(w - 1, -1, -1)
-        y_norm = to_norm(row, h)
-        for col in cols:
-            r, g, b = px[col, row][:3]
-            darkness = pixel_darkness(r, g, b)
-            pen_down = darkness > threshold
-            if first:
-                pen_down = False
-                first = False
-            x_norm = to_norm(col, w)
-            yield pen_down, x_norm, y_norm, darkness
+        reverse = (row % 2 == 1)
+        y_norm = to_norm_y(row, h)
+        row_mask = [is_ink_pixel(*px[col, row][:3], threshold) for col in range(w)]
+        for start_col, end_col in _row_runs(row_mask, reverse=reverse):
+            yield False, to_norm_x(start_col, w), y_norm
+            yield True, to_norm_x(end_col, w), y_norm
 
 
 def compact_commands(commands):
@@ -57,8 +90,8 @@ def compact_commands(commands):
     compact = []
     pending_up = None
 
-    for pen_down, x_norm, y_norm, darkness in commands:
-        cmd = (pen_down, x_norm, y_norm, darkness)
+    for pen_down, x_norm, y_norm in commands:
+        cmd = (pen_down, x_norm, y_norm)
 
         # Keep only the most recent travel target while we are in pen-up motion.
         if not pen_down:
@@ -86,9 +119,9 @@ def compact_commands(commands):
 
 def write_commands(commands, path):
     with open(path, 'w') as f:
-        for pen_down, x_norm, y_norm, darkness in commands:
+        for pen_down, x_norm, y_norm in commands:
             tag = 'd' if pen_down else 'u'
-            f.write(f"{tag} {x_norm:d} {y_norm:d} {darkness:3d}\n")
+            f.write(f"{tag} {x_norm:d} {y_norm:d}\n")
 
 
 def show_source_image(img):
@@ -104,7 +137,7 @@ def show_draw_path(commands):
     down_segs = []
 
     prev = None
-    for pen_down, x_norm, y_norm, _darkness in commands:
+    for pen_down, x_norm, y_norm in commands:
         pt = (x_norm / 10000.0, y_norm / 10000.0)
         if prev is not None:
             (down_segs if pen_down else up_segs).append([prev, pt])
@@ -143,7 +176,7 @@ def main():
     ap.add_argument('image', help='Input image file (BMP, PNG, JPEG, …)')
     ap.add_argument('-o', '--output', help='Output command file (default: <image>.plt)')
     ap.add_argument('--threshold', type=int, default=10, metavar='0-255',
-                    help='Minimum ink darkness to draw a pixel (default: 10)')
+                    help='Binary ink threshold (darker = draw, default: 10)')
     ap.add_argument('--no-preview', action='store_true',
                     help='Skip matplotlib preview windows (for headless / batch use)')
 
@@ -169,8 +202,8 @@ def main():
     output_path = Path(args.output) if args.output else img_path.with_suffix('.plt')
 
     print(f"Image:         {img_path.name} ({w} x {h} px)")
-    print("Coords:        normalized integer range [0, 10000]")
-    print(f"Threshold:     {args.threshold}/255")
+    print("Coords:        X=[1250,8750], Y=[1000,8500]")
+    print(f"Ink threshold: {args.threshold}/255")
 
     raw_commands = list(generate_commands(img, args.threshold))
     commands = compact_commands(raw_commands)

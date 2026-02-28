@@ -4,10 +4,11 @@
 Motor and encoder direction flags are calibrated interactively and persisted in EEPROM.
 
 - Hold the red button for 3 seconds during a session to start calibration.
-- Calibration asks whether each motor move made its string longer, then infers
-  encoder polarity from measured encoder count deltas during that move.
+- Calibration asks whether each motor move made its string longer.
+- A post-calibration verify step then drives both motors in logical "spool out"
+  for 0.5s and confirms computed string lengths increased.
 - Results are stored in EEPROM and loaded on boot.
-- If EEPROM has valid calibration data, automatic startup motor-direction calibration is skipped.
+- If EEPROM data is invalid or missing, firmware uses `config.h` defaults.
 
 ## EEPROM Layout
 
@@ -23,24 +24,27 @@ Writes use `EEPROM.update()` so unchanged values are not re-written.
 ## Calibration Flow (Red Button Hold)
 
 1. Hold red button for 3 seconds.
-2. All LEDs flash amber until green is released (start confirmation).
-3. Right motor plays out for 1.5s.
+2. All LEDs flash amber until green is pressed/held (start confirmation).
+3. Right motor plays out for 1.0s.
 4. LEDs flash blue while waiting for input:
-   - Green release = yes, string got longer
-   - Red release = no, string did not get longer
-5. Right motor rewinds for 1.5s.
+   - Green press/hold = yes, string got longer
+   - Red press/hold = no, string did not get longer
+5. Right motor rewinds for 1.0s.
 6. Repeat steps 3-5 for left motor.
-7. Derive encoder flip flags from encoder sign vs. "got longer" answers.
-8. Save all four flip flags to EEPROM.
-8. LEDs blink green 5 times.
-9. Robot restarts and homes.
+7. Seed motor/encoder flips from responses and measured deltas.
+8. Verify: both motors spool out for 0.5s, then check computed lengths:
+   - All green flash = verify pass
+   - All red flash = verify fail
+9. On verify pass, save all four flip flags to EEPROM.
+10. LEDs blink green 5 times.
+11. Robot restarts without homing (`restart(false)`).
 
-If encoder movement is too small to trust (`calibrationMinEncoderDeltaCounts`),
-calibration aborts with a red blink sequence and does not save.
+If encoder movement is too small to trust (`calibrationMinEncoderDeltaCounts`) or
+verify fails, calibration does not save and restarts without homing.
 
 ## Boot Behavior
 
 At boot, firmware reads EEPROM:
 
-- If magic bytes and all four flip values are valid, load them and mark calibration complete.
+- If magic bytes and all four flip values are valid, load them.
 - If invalid or missing, keep `config.h` defaults.

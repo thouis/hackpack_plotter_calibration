@@ -22,8 +22,61 @@ bool calibrationLightsOn = false;
 bool calibrationRightGotLonger = false;
 bool calibrationLeftGotLonger = false;
 uint8_t calibrationSuccessBlinkToggles = 0;
+int32_t calibrationRightStartCounts = 0;
+int32_t calibrationLeftStartCounts = 0;
 int32_t calibrationRightDeltaCounts = 0;
 int32_t calibrationLeftDeltaCounts = 0;
+
+bool runPostCalibrationVerify() {
+  // Command both motors to logical "string lengthen" using calibrated motor flips.
+  int leftCmd = flipLeftMotor ? -calibrationMotorPwm : calibrationMotorPwm;
+  int rightCmd = flipRightMotor ? -calibrationMotorPwm : calibrationMotorPwm;
+
+  tcaselect(0);
+  int32_t leftStart = encL.getCumulativePosition();
+  tcaselect(1);
+  int32_t rightStart = encR.getCumulativePosition();
+
+  driveMotors(leftCmd, true);
+  driveMotors(rightCmd, false);
+  uint32_t stopAt = millis() + calibrationVerifyRunMs;
+  while ((int32_t)(millis() - stopAt) < 0) {
+    redButton.loop();
+    greenButton.loop();
+  }
+  stopAllMotors();
+
+  tcaselect(0);
+  int32_t leftEnd = encL.getCumulativePosition();
+  tcaselect(1);
+  int32_t rightEnd = encR.getCumulativePosition();
+
+  int32_t leftDelta = leftEnd - leftStart;
+  int32_t rightDelta = rightEnd - rightStart;
+  int32_t absLeft = (leftDelta < 0) ? -leftDelta : leftDelta;
+  int32_t absRight = (rightDelta < 0) ? -rightDelta : rightDelta;
+  if (absLeft < calibrationMinEncoderDeltaCounts || absRight < calibrationMinEncoderDeltaCounts) {
+    showAllPixels(255, 0, 0);
+    delay(600);
+    clearPixels();
+    return false;
+  }
+
+  // Auto-set encoder flips from observed verify direction.
+  flipLeftEncoder = (leftDelta < 0);
+  flipRightEncoder = (rightDelta < 0);
+
+  float leftStartLen = lengthFromCounts(leftStart, flipLeftEncoder, Plotter.initStringLengths[0]);
+  float leftEndLen = lengthFromCounts(leftEnd, flipLeftEncoder, Plotter.initStringLengths[0]);
+  float rightStartLen = lengthFromCounts(rightStart, flipRightEncoder, Plotter.initStringLengths[1]);
+  float rightEndLen = lengthFromCounts(rightEnd, flipRightEncoder, Plotter.initStringLengths[1]);
+  bool ok = (leftEndLen > leftStartLen) && (rightEndLen > rightStartLen);
+
+  showAllPixels(ok ? 0 : 255, ok ? 255 : 0, 0);
+  delay(600);
+  clearPixels();
+  return ok;
+}
 
 bool tickCalibrationBlink(uint8_t r, uint8_t g, uint8_t b, uint16_t intervalMs) {
   if (millis() < calibrationNextBlinkMs) return false;
@@ -53,7 +106,7 @@ void calibrationEnterState(uint8_t nextState) {
 
   case CAL_MANUAL_RIGHT_PLAYOUT:
     tcaselect(1);
-    encR.resetCumulativePosition();
+    calibrationRightStartCounts = encR.getCumulativePosition();
     driveMotors(calibrationMotorPwm, false);
     break;
 
@@ -72,7 +125,7 @@ void calibrationEnterState(uint8_t nextState) {
 
   case CAL_MANUAL_LEFT_PLAYOUT:
     tcaselect(0);
-    encL.resetCumulativePosition();
+    calibrationLeftStartCounts = encL.getCumulativePosition();
     driveMotors(calibrationMotorPwm, true);
     break;
 
@@ -101,11 +154,17 @@ void calibrationEnterState(uint8_t nextState) {
                                                         : calibrationLeftDeltaCounts;
     if (absRight < calibrationMinEncoderDeltaCounts || absLeft < calibrationMinEncoderDeltaCounts) {
       calibrationState = CAL_IDLE;
-      restart(true);
+      restart(false);
       break;
     }
+    // Seed from per-motor prompt responses, then verify with a dual-motor playout.
     flipRightEncoder = (calibrationRightGotLonger != (calibrationRightDeltaCounts > 0));
     flipLeftEncoder = (calibrationLeftGotLonger != (calibrationLeftDeltaCounts > 0));
+    if (!runPostCalibrationVerify()) {
+      calibrationState = CAL_IDLE;
+      restart(false);
+      break;
+    }
 
     saveCalibrationToEEPROM();
     calibrationSuccessBlinkToggles = 0;
@@ -168,7 +227,7 @@ bool calibrationTick() {
   case CAL_MANUAL_WAIT_START:
     redButton.loop();
     greenButton.loop();
-    if (greenButton.isReleased()) {
+    if (greenButton.getState() == LOW || greenButton.isReleased()) {
       calibrationEnterState(CAL_MANUAL_PREMOVE_DELAY);
       return true;
     }
@@ -185,7 +244,7 @@ bool calibrationTick() {
   case CAL_MANUAL_RIGHT_PLAYOUT:
     if (millis() - calibrationStateStartedMs >= calibrationMotorRunMs) {
       tcaselect(1);
-      calibrationRightDeltaCounts = encR.getCumulativePosition();
+      calibrationRightDeltaCounts = encR.getCumulativePosition() - calibrationRightStartCounts;
       calibrationEnterState(CAL_MANUAL_RIGHT_PROMPT);
     }
     return true;
@@ -194,12 +253,12 @@ bool calibrationTick() {
     redButton.loop();
     greenButton.loop();
     if (millis() >= calibrationPromptReadyMs) {
-      if (greenButton.isReleased()) {
+      if (greenButton.getState() == LOW || greenButton.isReleased()) {
         calibrationRightGotLonger = true;
         calibrationEnterState(CAL_MANUAL_RIGHT_REWIND);
         return true;
       }
-      if (redButton.isReleased()) {
+      if (redButton.getState() == LOW || redButton.isReleased()) {
         calibrationRightGotLonger = false;
         calibrationEnterState(CAL_MANUAL_RIGHT_REWIND);
         return true;
@@ -219,7 +278,7 @@ bool calibrationTick() {
   case CAL_MANUAL_LEFT_PLAYOUT:
     if (millis() - calibrationStateStartedMs >= calibrationMotorRunMs) {
       tcaselect(0);
-      calibrationLeftDeltaCounts = encL.getCumulativePosition();
+      calibrationLeftDeltaCounts = encL.getCumulativePosition() - calibrationLeftStartCounts;
       calibrationEnterState(CAL_MANUAL_LEFT_PROMPT);
     }
     return true;
@@ -228,12 +287,12 @@ bool calibrationTick() {
     redButton.loop();
     greenButton.loop();
     if (millis() >= calibrationPromptReadyMs) {
-      if (greenButton.isReleased()) {
+      if (greenButton.getState() == LOW || greenButton.isReleased()) {
         calibrationLeftGotLonger = true;
         calibrationEnterState(CAL_MANUAL_LEFT_REWIND);
         return true;
       }
-      if (redButton.isReleased()) {
+      if (redButton.getState() == LOW || redButton.isReleased()) {
         calibrationLeftGotLonger = false;
         calibrationEnterState(CAL_MANUAL_LEFT_REWIND);
         return true;
@@ -256,7 +315,7 @@ bool calibrationTick() {
     }
     if (calibrationSuccessBlinkToggles >= calibrationSuccessBlinkCount * 2) {
       calibrationState = CAL_IDLE;
-      restart(true);
+      restart(false);
     }
     return true;
 

@@ -108,7 +108,6 @@ Updated 2/27/2026
 #define FILE_NUM 6
 #define LED_FILE_OFFSET 2  // file LEDs start at this NeoPixel index
 #define LED_SIZE_ICON   8  // NeoPixel index for the size-preset icon
-#define LED_STYLE_ICON  9  // NeoPixel index for the pen-style icon
 #define EEPROM_MAGIC_BYTE_A 0xCA
 #define EEPROM_MAGIC_BYTE_B 0x53
 #define EEPROM_ADDR_MAGIC 0
@@ -210,20 +209,6 @@ struct encoder {
 struct pen {
   uint8_t penUp;      // servo angle when raised (from config.h penUpPos)
   uint8_t penDownPos; // servo angle when pressed down (distinct from isPenDown flag)
-
-  float penPos;  // current servo position (smoothed)
-  float penRes;  // period of each ink cycle (ms); matches config.h penRes
-
-  // penMoveFlag is reused by multiple styles with different semantics:
-  //   Style 0 (movePen):  threshold distance (mm) within the penUnit at which pen goes down
-  //   Style 1 (movePen2): time offset (ms) applied to the start of the pen-down window
-  float penMoveFlag;
-
-  long penDownTime;   // millis() at which the pen should switch from waiting to down
-  long nextPenUpdate; // millis() at which the next timing-based pen update fires
-
-  uint8_t darkness; // ink darkness of current target pixel [0=white, 255=black]
-  bool isPenDown;   // true when the current command calls for the pen to draw
 };
 
 // UI variables-----------------------------------------------
@@ -243,8 +228,6 @@ struct bot {
   float currentLengths[2]; // current String Lengths (mm) {Left, Right}
 
   float nextLengths[2]; // target string lengths {Left, Right}
-
-  float savedCoords[2];       // {X, Y} used by movePen() to track distance
   float initStringLengths[2]; // {Left, Right} robot's startup position
 };
 
@@ -252,7 +235,6 @@ struct PlotCommand {
   bool penDown;
   uint16_t xNorm; // normalized x in [0,10000]
   uint16_t yNorm; // normalized y in [0,10000]
-  uint8_t darkness;
 };
 
 ///////////////////////////// INIT STRUCTS /////////////////////////////////////
@@ -263,12 +245,11 @@ canvas Canvas = {0, bootSize, 0, 0, 0};
 motor Motor = {motorTravelSpeed, drawSpeed};
 // encoder spool diameter (mm), last update timestamp
 encoder Encoder = {12.5, 0};
-// penUp, penDownPos, penPos, penRes, penMoveFlag, penDownTime, nextPenUpdate, darkness, isPenDown
-pen Pen = {penUpPos, penDownPos, 0, penRes, dotTime, 0, 0, 0, false};
+pen Pen = {penUpPos, penDownPos};
 // menu flag (starts true), is paused (starts false), scroll pressed, pause pressed, cursor
 ui UI = {true, false, false, false, initCursorPos};
 // current XY, current string lengths, target lengths, saved coords, initial lengths
-bot Plotter = {{0}, {0}, {0}, {0}, {0}};
+bot Plotter = {{0}, {0}, {0}, {0}};
 
 // True once initStringLengths has been set from the preset on first file selection.
 bool stringLengthsSet = false;
@@ -593,7 +574,7 @@ void restart(bool homeFirst) {
   UI.selectMode = true;
   UI.paused = false;
   drawingCompleteHold = false;
-  Pen.isPenDown = false; // ensure pen is up during homing
+  myPen.write(Pen.penUp); // ensure pen is up during homing
 
   // Home to the position the robot was at when drawing started
   Plotter.nextLengths[0] = Plotter.initStringLengths[0];
@@ -666,17 +647,13 @@ void runPlotter() {
     return;
   }
 
-  Pen.isPenDown = cmd.penDown;
-  Pen.darkness = cmd.darkness;
+  if (cmd.penDown) myPen.write(Pen.penDownPos);
+  else myPen.write(Pen.penUp);
   float xMm = (cmd.xNorm / 10000.0) * Canvas.drawWidth +
               (Canvas.canvasWidth * 0.5 - Canvas.drawWidth * 0.5);
   float yMm = (cmd.yNorm / 10000.0) * Canvas.drawHeight +
               (Canvas.drawCenterY - Canvas.drawHeight * 0.5);
   XYToLengths(xMm, yMm, Plotter.nextLengths);
-
-  if (!Pen.isPenDown) {
-    myPen.write(Pen.penUp); // lift pen for travel moves
-  }
 }
 
 // Drives motors toward the current target string lengths.
@@ -689,18 +666,9 @@ bool moveBot() {
 
   lengthsToXY(Plotter.currentLengths[0], Plotter.currentLengths[1], Plotter.currentCoords);
 
-  // Run the ink style only when the pen is supposed to be drawing and the robot
-  // has arrived within epsilon of its target pixel position.
-  bool atTarget = isAtTargetForPenStyle();
-
   // Get motor speeds
   getSpeeds(Plotter.nextLengths[0], Plotter.nextLengths[1], nextSpeeds);
 
-  updatePenAtTarget(atTarget);
-
-  // Drive motors even when atTarget: getSpeeds() returns near-zero values
-  // that hold the robot's position with micro-corrections while the pen
-  // style runs. This is intentional, not a mistake.
   return driveTowardTarget(nextSpeeds);
 }
 
@@ -765,8 +733,7 @@ bool readNextCommand(PlotCommand *cmd, bool *eof) {
   p = end;
 
   while (*p == ' ' || *p == '\t') p++;
-  long darkness = strtol(p, &end, 10);
-  if (end == p) {
+  if (*p != '\n' && *p != '\r' && *p != '\0') {
     *eof = false;
     return false;
   }
@@ -778,29 +745,8 @@ bool readNextCommand(PlotCommand *cmd, bool *eof) {
   cmd->penDown = (tag == 'd');
   cmd->xNorm = (uint16_t)xNorm;
   cmd->yNorm = (uint16_t)yNorm;
-  cmd->darkness = (uint8_t)constrain(darkness, 0, 255);
   *eof = false;
   return true;
-}
-
-bool isAtTargetForPenStyle() {
-  return Pen.isPenDown &&
-         abs(Plotter.currentLengths[0] - Plotter.nextLengths[0]) < epsilon &&
-         abs(Plotter.currentLengths[1] - Plotter.nextLengths[1]) < epsilon;
-}
-
-void updatePenAtTarget(bool atTarget) {
-  if (!atTarget) return;
-  switch (penStyle) {
-  case 0:
-    movePen();
-    break;
-  case 1:
-    movePen2();
-    break;
-  default:
-    break;
-  }
 }
 
 bool driveTowardTarget(int *nextSpeeds) {
@@ -843,79 +789,6 @@ void driveMotors(int speed, bool left) {
   }
 }
 
-// Style 0 (distance): every penUnit of travel, the pen is held down for
-// a darkness/255 fraction of that unit.
-void movePen() {
-
-  // Pure white (or near-white) pixels: keep the pen raised and don't mark.
-  if (Pen.darkness < 5) {
-    myPen.write(Pen.penUp);
-    return;
-  }
-
-  // calculate distance move since last save position
-  float dist = sqrt(pow(Plotter.currentCoords[0] - Plotter.savedCoords[0], 2) +
-                    pow(Plotter.currentCoords[1] - Plotter.savedCoords[1], 2));
-
-  // if distance > pen dotting unit...
-  if (dist > penUnit) {
-    //... create new save position
-    Plotter.savedCoords[0] = Plotter.currentCoords[0];
-    Plotter.savedCoords[1] = Plotter.currentCoords[1];
-
-    float pixVal = Pen.darkness;
-    // Modify pixel darkness to create better effect
-    if (pixVal < 128) {
-      pixVal = pow(pixVal / 255.0, 0.6) * 255.0;
-    }
-
-    // Calculate when to place pen in next unit (based on distance and darkness)
-    Pen.penMoveFlag = penUnit - penUnit * (pixVal / 255.0);
-  } else {
-    if (dist > Pen.penMoveFlag * 0.75) {
-      Pen.penPos =
-          Pen.penPos * penSmoothFactor + Pen.penDownPos * (1.0 - penSmoothFactor);
-      myPen.write(Pen.penPos);
-    } else {
-      // lift pen
-      Pen.penPos = Pen.penUp;
-      myPen.write(Pen.penPos);
-    }
-  }
-}
-
-// Style 1 (time): every penRes milliseconds, the pen is down for a
-// darkness/255 fraction of that window.
-void movePen2() {
-  if (millis() > Pen.nextPenUpdate) { // every Pen.penRes ms
-    float pixVal = Pen.darkness;
-
-    // Quadratically modify the pixel value to slightly darken lighter colors
-    if (pixVal <= 128) {
-      pixVal = pow(pixVal / 255.0, 0.75) * 255.0;
-    }
-
-    // How long within each window the pen is down (proportional to darkness).
-    int penDownDuration = Pen.penRes * pixVal / 255.0;
-
-    // penDownTime is the millis() at which we switch from waiting to lowering.
-    // The wait is (penRes - penDownDuration), so darker pixels wait less.
-    Pen.penDownTime = millis() + (Pen.penRes - penDownDuration - Pen.penMoveFlag);
-    Pen.nextPenUpdate = millis() + Pen.penRes;
-  } else {
-    // Past the wait period: lower the pen for the remainder of the window.
-    if (millis() > Pen.penDownTime) {
-      // lower pen
-      Pen.penPos =
-          Pen.penPos * penSmoothFactor + Pen.penDownPos * (1.0 - penSmoothFactor);
-      myPen.write(Pen.penPos);
-    } else {
-      // lift pen
-      Pen.penPos = Pen.penUp;
-      myPen.write(Pen.penPos);
-    }
-  }
-}
 
 /////////////////////// Movement Control Functions //////////////////////////
 // Computes PWM speeds for both motors toward their target string lengths.

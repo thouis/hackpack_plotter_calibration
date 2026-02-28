@@ -1,0 +1,893 @@
+#pragma region README
+/* Dear HackPack User,
+
+This is firmware for a wall drawing robot that hangs from two anchor points and
+draws by adjusting the lengths of each string. Recommended image size is up to
+250 x 250 pixels on the "small" preset, 375 x 375 on "medium", and 500 x 500 on
+"large". Print times vary from 30 mins to 4 hrs depending on size and density.
+Preset dimensions are:
+
+  small  - 500 mm width, 260 mm initial string lengths, 300 mm image centre depth
+  medium - 750 mm width, 500 mm initial string lengths, 350 mm image centre depth
+  large  - 1250 mm width, 720 mm initial string lengths, 425 mm image centre depth
+
+Images are pre-processed on a PC into ".plt" command files using
+penplot_preprocess.py, then copied to the SD card. To use your own images, add
+the corresponding filename (without extension) to the files[] list below and
+copy the matching ".plt" file to the SD card. The SD card must be FAT32 formatted
+(https://www.lifewire.com/format-sd-card-to-fat32-6666166).
+
+On boot, the robot waits for a user selection. The Red button cycles through
+menu items; the Green button selects. Items 1-6 correspond to the six pre-loaded
+plot files.
+
+  The rectangle icon selects the canvas size preset.
+  The pen icon cycles between pen fill styles.
+  E1 (error 1) — SD card could not be read.
+  E2 (error 2) — the selected ".plt" file could not be opened.
+
+  When drawing completes, all LEDs pulse cyan. Power the robot off to reset.
+
+The config.h file contains tuning variables for motor behaviour, servo positions,
+pen timing, and encoder orientation.
+
+Motor winding direction is calibrated once via an interactive mode: hold the Red
+button for 3 seconds during a session. The result is saved to EEPROM and loaded
+on every boot. See CALIBRATION.md for details.
+
+Updated 2/27/2026
+*/
+#pragma endregion README
+#pragma region LICENSE
+/*
+  ************************************************************************************
+  * MIT License
+  *
+  * Copyright (c) 2025 CrunchLabs LLC (Balance Bot Code)
+
+  * Permission is hereby granted, free of charge, to any person obtaining a copy
+  * of this software and associated documentation files (the "Software"), to
+  deal
+  * in the Software without restriction, including without limitation the rights
+  * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+  * copies of the Software, and to permit persons to whom the Software is
+  furnished
+  * to do so, subject to the following conditions:
+  *
+  * The above copyright notice and this permission notice shall be included in
+  all
+  * copies or substantial portions of the Software.
+  *
+  * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+  IMPLIED,
+  * INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR
+  A
+  * PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
+  COPYRIGHT
+  * HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN
+  ACTION OF
+  * CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
+  SOFTWARE
+  * OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+  *
+  ************************************************************************************
+*/
+#pragma endregion LICENSE
+
+//////////////////////////////////////////////////
+//  LIBRARIES AND CONFIGURATION //
+//////////////////////////////////////////////////
+#pragma region LIBRARIES_AND_CONFIGURATION
+#include "config.h"
+#include <AS5600.h> // encoder
+#include <Adafruit_NeoPixel.h>
+#include <Adafruit_Sensor.h> // transitive dependency; TCA9548A is driven via Wire directly
+#include <SPI.h>             // SD
+#include <Servo.h>
+#include <ezButton.h>
+#include <SdFat.h>           // SD card reading
+#include <EEPROM.h>
+
+// The following options are added to SdFat src/SdFatConfig.h to reduce code size:
+// #define USE_FAT_FILE_FLAG_CONTIGUOUS 0
+// #define ENABLE_DEDICATED_SPI 0
+// #define USE_LONG_FILE_NAMES 0
+// #define SDFAT_FILE_TYPE 1
+// #define CHECK_FLASH_PROGRAMMING 0
+
+#define TCAADDR 0x70
+#define SERVOPIN 9
+#define LEDPIN 10
+#define SD_CS_PIN 14 // Chip select pin for the SD card module
+#define PAUSEPIN 15
+#define CURSORPIN 16
+#define L_M_DIR 2
+#define L_M_PWM 3
+#define R_M_DIR 4
+#define R_M_PWM 5
+#define FILE_NUM 6
+#define LED_FILE_OFFSET 2  // file LEDs start at this NeoPixel index
+#define LED_SIZE_ICON   8  // NeoPixel index for the size-preset icon
+#define EEPROM_MAGIC_BYTE_A 0xCA
+#define EEPROM_MAGIC_BYTE_B 0x53
+#define EEPROM_ADDR_MAGIC 0
+#define EEPROM_ADDR_FLIP_R 1
+#define EEPROM_ADDR_FLIP_L 2
+#define EEPROM_ADDR_MAGIC2 3
+#define EEPROM_ADDR_FLIP_ENC_R 4
+#define EEPROM_ADDR_FLIP_ENC_L 5
+// UI/LED timing and color constants
+#define UI_CURSOR_FPS_MS 33
+#define UI_SELECT_FLASH_MS 300
+#define START_ERROR_PULSE_MS 500
+#define HOMING_LED_STEP_MS 100
+#define RESTART_POST_HOME_DELAY_MS 100
+#define LED_FILE_IDLE_R 100
+#define LED_FILE_IDLE_G 0
+#define LED_FILE_IDLE_B 100
+#define LED_FILE_TRAIL_R 5
+#define LED_FILE_TRAIL_G 1
+#define LED_FILE_TRAIL_B 5
+#define LED_SELECT_FLASH_R 0
+#define LED_SELECT_FLASH_G 255
+#define LED_SELECT_FLASH_B 0
+
+// Canvas size presets (image centering is handled by penplot_preprocess.py) ---
+#define SMALL_WIDTH 500
+#define SMALL_INIT  260
+#define SMALL_DRAW_SIZE 250
+#define SMALL_CENTER_Y 300
+
+#define MED_WIDTH   750
+#define MED_INIT    500
+#define MED_DRAW_SIZE 375
+#define MED_CENTER_Y 350
+
+#define LARGE_WIDTH 1250
+#define LARGE_INIT  720
+#define LARGE_DRAW_SIZE 500
+#define LARGE_CENTER_Y 425
+
+// file list (base names without extension; .plt is appended on open) ----------
+const char* files[FILE_NUM] = {"1", "2", "3", "4", "5", "6"};
+/*
+1 - Mark Rober Logo
+2 - CrunchLabs Logo
+3 - Hack Pack Logo
+4 - Penguin Highway
+5 - Rick Roll
+6 - Program Test Image
+*/
+#pragma endregion LIBRARIES_AND_CONFIGURATION
+
+//////////////////////////////////////////////////
+//  CLASS OBJECTS //
+//////////////////////////////////////////////////
+#pragma region CLASS_OBJECTS
+// hardware definitions-----------------------------------
+
+ezButton redButton(CURSORPIN, 20);
+ezButton greenButton(PAUSEPIN, 20);
+
+Adafruit_NeoPixel pixels(10, LEDPIN, NEO_GRB + NEO_KHZ800);
+
+Servo myPen; // pen Servo
+
+AS5600 encL; //  left
+AS5600 encR; //  right
+
+SdFat SD;
+File plotFile; // current .plt command file
+#pragma endregion CLASS_OBJECTS
+
+//////////////////////////////////////////////////
+//  STRUCTS //
+//////////////////////////////////////////////////
+#pragma region STRUCTS
+// canvas params (distance between anchor points, size preset)
+struct canvas {
+  uint16_t canvasWidth; // Distance between anchor points (mm)
+  uint8_t setSize;
+  float drawWidth;      // drawing window width in mm
+  float drawHeight;     // drawing window height in mm
+  float drawCenterY;    // drawing window center depth from anchors in mm
+};
+
+// movement params-------------------------------------------
+struct motor {
+  float maxSpeed; // 255 is 100% duty cycle
+  float drawSpeed;
+};
+
+// hardware specs--------------------------------------------
+struct encoder {
+  float rollerDiam;    // diameter of encoder spool + string (12.5 mm)
+  long lastUpdateTime; // tracks encoder polling
+};
+
+// Pen Placement Variables-----------------------------------
+struct pen {
+  uint8_t penUp;      // servo angle when raised (from config.h penUpPos)
+  uint8_t penDownPos; // servo angle when pressed down (distinct from isPenDown flag)
+};
+
+// UI variables-----------------------------------------------
+struct ui {
+  bool selectMode; // Conditional for UI while loop, no file chosen
+  bool paused;     // Conditional for pause while loop
+
+  bool sWasPressed; // Button debounce variables for Scroll button...
+  bool pWasPressed; // ... and Pause Button
+
+  uint8_t cursorPos; // cursor for choosing files or settings
+};
+
+// Robot global variables-----------------------------------
+struct bot {
+  float currentCoords[2];  // current XY pos. {X, Y}
+  float currentLengths[2]; // current String Lengths (mm) {Left, Right}
+
+  float nextLengths[2]; // target string lengths {Left, Right}
+  float initStringLengths[2]; // {Left, Right} robot's startup position
+};
+
+struct PlotCommand {
+  bool penDown;
+  uint16_t xNorm; // normalized x in [0,10000]
+  uint16_t yNorm; // normalized y in [0,10000]
+};
+
+///////////////////////////// INIT STRUCTS /////////////////////////////////////
+
+// canvas width (set from preset on first file selection), size preset index
+canvas Canvas = {0, bootSize, 0, 0, 0};
+// motor travel speed, draw speed
+motor Motor = {motorTravelSpeed, drawSpeed};
+// encoder spool diameter (mm), last update timestamp
+encoder Encoder = {12.5, 0};
+pen Pen = {penUpPos, penDownPos};
+// menu flag (starts true), is paused (starts false), scroll pressed, pause pressed, cursor
+ui UI = {true, false, false, false, initCursorPos};
+// current XY, current string lengths, target lengths, saved coords, initial lengths
+bot Plotter = {{0}, {0}, {0}, {0}};
+
+// True once initStringLengths has been set from the preset on first file selection.
+bool stringLengthsSet = false;
+
+// Calibration runtime state
+uint32_t redPressStart = 0; // millis() when red button was pressed
+bool redHoldFired = false;  // true once 3s hold has dispatched calibration
+bool drawingCompleteHold = false; // latched true after EOF until reset/power cycle
+#pragma endregion STRUCTS
+
+//////////////////////////////////////////////////
+//  SETUP //
+//////////////////////////////////////////////////
+#pragma region SETUP_FUNCTIONS
+/////////////////////// I2C Multiplexer Port Selector //////////////////////////
+void tcaselect(uint8_t i) {
+  if (i > 7)
+    return;
+
+  Wire.beginTransmission(TCAADDR);
+  Wire.write(1 << i);
+  Wire.endTransmission();
+}
+
+// Error prompt during startup failures.
+// Returns true for green (retry), false for red (reselect file/menu).
+bool waitForStartErrorAction(uint8_t errorPixel) {
+  while (true) {
+    redButton.loop();
+    greenButton.loop();
+
+    if (greenButton.isReleased()) return true;
+    if (redButton.isReleased()) return false;
+
+    int sinwave = 255 * (0.5 + 0.5 * sin(millis() / START_ERROR_PULSE_MS));
+    pixels.clear();
+    pixels.setPixelColor(errorPixel, pixels.Color(sinwave, 0, 0));
+    pixels.show();
+  }
+}
+
+////////////////////////////////// UI /////////////////////////////////////
+// runUI() is implemented in ui.ino to keep menu logic isolated.
+
+// Runs after each file selection (on boot and after restart).
+// Re-opens SD card, re-zeroes encoders, and prepares the first move target.
+void startSession() {
+  bool needSelection = true;
+  while (true) {
+    if (needSelection) {
+      UI.selectMode = true; // ensure runUI() loops until a file is chosen
+      runUI();
+      needSelection = false;
+    }
+
+    // Servo stays attached during normal operation; ensure pen is up.
+    myPen.write(Pen.penUp);
+
+    // SD Card ----------------------------------------------------------
+    if (!SD.begin(SD_CS_PIN)) {
+      // E1: green retries SD init, red goes back to file selection.
+      if (!waitForStartErrorAction(0)) needSelection = true;
+      continue;
+    }
+
+    char fname[16];
+    snprintf(fname, sizeof(fname), "%s.plt", files[UI.cursorPos]);
+    plotFile = SD.open(fname);
+    if (!plotFile) {
+      // E2: green retries opening the selected file, red reselects file.
+      if (!waitForStartErrorAction(1)) needSelection = true;
+      continue;
+    }
+    break;
+  }
+
+  // Zero encoders at the start of each session (begin/setDirection stay in setup).
+  tcaselect(0);
+  encL.resetCumulativePosition();
+  tcaselect(1);
+  encR.resetCumulativePosition();
+
+  // Set initial target to current position; runPlotter() reads the first
+  // command on the next loop iteration.
+  Plotter.nextLengths[0] = Plotter.initStringLengths[0];
+  Plotter.nextLengths[1] = Plotter.initStringLengths[1];
+
+  pixels.clear();
+  for (uint8_t i = LED_FILE_OFFSET; i < LED_FILE_OFFSET + UI.cursorPos; i++) {
+    pixels.setPixelColor(i, pixels.Color(LED_FILE_TRAIL_R, LED_FILE_TRAIL_G, LED_FILE_TRAIL_B));
+  }
+  pixels.setPixelColor(LED_FILE_OFFSET + UI.cursorPos,
+                       pixels.Color(LED_FILE_IDLE_R, LED_FILE_IDLE_G, LED_FILE_IDLE_B));
+  pixels.show();
+}
+
+///////////////////////////// SETUP ///////////////////////////////
+void setup() {
+  pinMode(L_M_DIR, OUTPUT);
+  pinMode(L_M_PWM, OUTPUT);
+  pinMode(R_M_DIR, OUTPUT);
+  pinMode(R_M_PWM, OUTPUT);
+  pinMode(SERVOPIN, OUTPUT);
+  pinMode(PAUSEPIN, INPUT_PULLUP);
+  pinMode(CURSORPIN, INPUT_PULLUP);
+  pinMode(LED_BUILTIN, OUTPUT);
+
+  Wire.begin();
+  pixels.begin();
+
+  redButton.setDebounceTime(25);
+  greenButton.setDebounceTime(25);
+
+  // Init encoders once — resetCumulativePosition() is called each session.
+  tcaselect(0);
+  encL.begin();
+  delay(50);
+  encL.setDirection(AS5600_CLOCK_WISE);
+
+  tcaselect(1);
+  encR.begin();
+  delay(50);
+  encR.setDirection(AS5600_CLOCK_WISE);
+
+  delay(800);
+  pixels.setBrightness(255);
+  myPen.attach(SERVOPIN);
+  myPen.write(Pen.penUp);
+
+  loadCalibrationFromEEPROM();
+  bool calibValid =
+      (EEPROM.read(EEPROM_ADDR_MAGIC) == EEPROM_MAGIC_BYTE_A) &&
+      (EEPROM.read(EEPROM_ADDR_MAGIC2) == EEPROM_MAGIC_BYTE_B);
+  if (calibValid) {
+    uint8_t mR = EEPROM.read(EEPROM_ADDR_FLIP_R);
+    uint8_t mL = EEPROM.read(EEPROM_ADDR_FLIP_L);
+    uint8_t eR = EEPROM.read(EEPROM_ADDR_FLIP_ENC_R);
+    uint8_t eL = EEPROM.read(EEPROM_ADDR_FLIP_ENC_L);
+    calibValid = (mR <= 1) && (mL <= 1) && (eR <= 1) && (eL <= 1);
+  }
+  digitalWrite(LED_BUILTIN, calibValid ? HIGH : LOW);
+  startSession();
+}
+#pragma endregion SETUP_FUNCTIONS
+
+//////////////////////////////////////////////////
+//  LOOP //
+//////////////////////////////////////////////////
+#pragma region LOOP
+void loop() {
+  if (drawingCompleteHold) {
+    holdAfterDrawingComplete();
+    return;
+  }
+
+  // Check for user inputs
+  pollButtons();
+  // Check if paused
+  if (UI.paused) {
+    pause();
+    return; // end loop here
+  }
+  // Run bot
+  runPlotter();
+}
+#pragma endregion LOOP
+
+//////////////////////////////////////////////////
+//  UTILITIES //
+//////////////////////////////////////////////////
+#pragma region UTILITIES
+bool buttonReleasedEvent(ezButton &button, bool &wasPressed) {
+  if (button.isPressed()) wasPressed = true;
+  if (button.isReleased() && wasPressed) {
+    wasPressed = false;
+    return true;
+  }
+  return false;
+}
+
+void clearPixels() {
+  pixels.clear();
+  pixels.show();
+}
+
+void showAllPixels(uint8_t r, uint8_t g, uint8_t b) {
+  pixels.clear();
+  for (uint8_t i = 0; i < pixels.numPixels(); i++) {
+    pixels.setPixelColor(i, pixels.Color(r, g, b));
+  }
+  pixels.show();
+}
+
+void stopAllMotors() {
+  driveMotors(0, true);
+  driveMotors(0, false);
+}
+
+void showFileSelectionLed() {
+  pixels.clear();
+  pixels.setPixelColor(UI.cursorPos + LED_FILE_OFFSET,
+                       pixels.Color(LED_FILE_IDLE_R, LED_FILE_IDLE_G, LED_FILE_IDLE_B));
+  pixels.show();
+}
+#pragma endregion UTILITIES
+
+//////////////////////////////////////////////////
+// BUTTON PRESS ACTIONS//
+//////////////////////////////////////////////////
+#pragma region RUN_BUTTONS
+///////////////////////////// UI Functions ////////////////////////////////
+bool pollBlockingControls() {
+  redButton.loop();
+  greenButton.loop();
+
+  if (buttonReleasedEvent(redButton, UI.sWasPressed)) {
+    UI.pWasPressed = false;
+    UI.paused = false;
+    return true; // reset requested
+  }
+
+  if (buttonReleasedEvent(greenButton, UI.pWasPressed)) {
+    UI.paused = !UI.paused; // pause/unpause while blocking
+    if (!UI.paused) showFileSelectionLed();
+  }
+
+  while (UI.paused) {
+    pause();
+    redButton.loop();
+    greenButton.loop();
+
+    if (buttonReleasedEvent(redButton, UI.sWasPressed)) {
+      UI.paused = false;
+      return true;
+    }
+
+    if (buttonReleasedEvent(greenButton, UI.pWasPressed)) {
+      UI.paused = false;
+      showFileSelectionLed();
+      break;
+    }
+  }
+  return false;
+}
+
+// looks for user inputs for pause or restart
+void pollButtons() {
+  redButton.loop(); // MUST call the loop() first
+  greenButton.loop();
+
+  // Calibration state machine owns button semantics while active.
+  if (calibrationIsBusy()) return;
+
+  if (redButton.isPressed()) {
+    UI.sWasPressed = true;
+    redPressStart = millis();
+    redHoldFired = false;
+  }
+
+  // Hold red for 3 seconds to run interactive motor calibration.
+  if (UI.sWasPressed && !redHoldFired && (millis() - redPressStart >= calibrationHoldMs)) {
+    redHoldFired = true;
+    UI.sWasPressed = false; // suppress restart on later release
+    beginManualCalibration();
+    return;
+  }
+
+  if (buttonReleasedEvent(redButton, UI.sWasPressed)) {
+    restart(true); // restart on release
+    return;
+  }
+
+  if (buttonReleasedEvent(greenButton, UI.pWasPressed)) {
+    UI.paused = !UI.paused; // toggle pause on release
+    if (!UI.paused) showFileSelectionLed();
+  }
+}
+
+void enterDrawingCompleteHold() {
+  drawingCompleteHold = true;
+  UI.paused = false;
+  plotFile.close();
+  stopAllMotors();
+  myPen.write(Pen.penUp);
+  myPen.detach();
+}
+
+void holdAfterDrawingComplete() {
+  // Cyan pulse indicates drawing is complete and waiting for reset.
+  static uint32_t lastLed = 0;
+  if (millis() - lastLed < 33) return;
+  lastLed = millis();
+  uint8_t brightness = 128 + 127 * sin(millis() / 700.0);
+  showAllPixels(0, brightness, brightness);
+}
+
+// Freeze motors, Lift Pen, and run light animations for paused state.
+// pause() is called every loop() iteration while paused. Stopping motors on
+// every call is a no-op after the first, but is intentional: it keeps the
+// logic simple rather than tracking a "motors already stopped" flag.
+void pause() {
+  stopAllMotors();
+  myPen.write(Pen.penUp);
+
+  static uint32_t lastLed = 0;
+  if (millis() - lastLed < 33) return;
+  lastLed = millis();
+  uint8_t brightness = 255 * (0.5 + 0.5 * sin(millis() / 1000.0));
+  showAllPixels(0, brightness, 0); // "paused" LED animation
+}
+
+// Homes the plotter then re-runs file selection.
+// homeFirst=true: user cancelled — home before re-selecting.
+// homeFirst=false: drawing finished — skip homing so the pen doesn't drag back.
+void restart(bool homeFirst) {
+  plotFile.close();
+
+  uint32_t nextUpdate = 0; // for light animations
+  int lightPos = pixels.numPixels() - 1; // int to prevent underflow wrap on decrement
+  int fillPos = 0;
+
+  UI.selectMode = true;
+  UI.paused = false;
+  drawingCompleteHold = false;
+  myPen.write(Pen.penUp); // ensure pen is up during homing
+
+  // Home to the position the robot was at when drawing started
+  Plotter.nextLengths[0] = Plotter.initStringLengths[0];
+  Plotter.nextLengths[1] = Plotter.initStringLengths[1];
+
+  if (homeFirst) {
+    while (moveBot()) {            // runs until home is reached
+      if (pollBlockingControls()) {
+        stopAllMotors();
+        UI.paused = false;
+        delay(100);
+        startSession();
+        return;
+      }
+      if (millis() > nextUpdate) { // animate homing light effect
+        nextUpdate = millis() + HOMING_LED_STEP_MS;
+        pixels.clear();
+        pixels.setPixelColor(lightPos, pixels.Color(0, 255, 0));
+        lightPos--;
+
+        if (lightPos < fillPos + 1) {
+          lightPos = pixels.numPixels() - 1;
+          fillPos++;
+          fillPos %= pixels.numPixels();
+        }
+
+        for (uint8_t i = 0; i < fillPos; i++) {
+          pixels.setPixelColor(i, pixels.Color(0, 255, 0));
+        }
+        pixels.show();
+      }
+    }
+  }
+
+  // Stop both motors after homing
+  stopAllMotors();
+
+  // Only update initStringLengths when homing (user-cancelled session).
+  // When a drawing finishes normally (homeFirst=false) the robot is powered
+  // off before the next drawing, so initStringLengths keeps its original value.
+  if (homeFirst) {
+    Plotter.initStringLengths[0] = Plotter.currentLengths[0];
+    Plotter.initStringLengths[1] = Plotter.currentLengths[1];
+  }
+
+  delay(RESTART_POST_HOME_DELAY_MS);
+  startSession();
+}
+#pragma endregion RUN_BUTTONS
+
+//////////////////////////////////////////////////
+//  MOVE ROBOT //
+//////////////////////////////////////////////////
+#pragma region RUN_BOT
+/////////////////////////// Plotter Run Functions //////////////////////////////
+// Reads one command at a time from the .plt file and drives the motors.
+void runPlotter() {
+  // Manual and auto calibration are handled by a dedicated state machine.
+  if (calibrationTick()) return;
+    
+  // Still moving toward current target — keep driving.
+  if (moveBot()) return;
+
+  // Target reached — read and execute the next command.
+  PlotCommand cmd;
+  bool eof = false;
+  if (!readNextCommand(&cmd, &eof)) {
+    if (!eof) return; // malformed line: ignore and keep streaming
+    enterDrawingCompleteHold(); // end of file: hold until hardware reset
+    return;
+  }
+
+  if (cmd.penDown) myPen.write(Pen.penDownPos);
+  else myPen.write(Pen.penUp);
+  float xMm = (cmd.xNorm / 10000.0) * Canvas.drawWidth +
+              (Canvas.canvasWidth * 0.5 - Canvas.drawWidth * 0.5);
+  float yMm = (cmd.yNorm / 10000.0) * Canvas.drawHeight +
+              (Canvas.drawCenterY - Canvas.drawHeight * 0.5);
+  XYToLengths(xMm, yMm, Plotter.nextLengths);
+}
+
+// Drives motors toward the current target string lengths.
+// Returns true while either motor still needs to move, false when both are
+// within epsilon of their target.
+bool moveBot() {
+  int nextSpeeds[2]; // motor speeds {L, R}
+
+  updateStringLength(); // updates currentLengths[]
+
+  lengthsToXY(Plotter.currentLengths[0], Plotter.currentLengths[1], Plotter.currentCoords);
+
+  // Get motor speeds
+  getSpeeds(Plotter.nextLengths[0], Plotter.nextLengths[1], nextSpeeds);
+
+  return driveTowardTarget(nextSpeeds);
+}
+
+void discardLineRemainder() {
+  while (true) {
+    int c = plotFile.read();
+    if (c < 0 || c == '\n') return;
+  }
+}
+
+bool readNextCommand(PlotCommand *cmd, bool *eof) {
+  char line[32];
+  if (plotFile.fgets(line, sizeof(line)) <= 0) {
+    *eof = true;
+    return false;
+  }
+  bool hasNewline = false;
+  for (uint8_t i = 0; i < sizeof(line); i++) {
+    if (line[i] == '\n') {
+      hasNewline = true;
+      break;
+    }
+    if (line[i] == '\0') break;
+  }
+  // Clean failure mode: if the line exceeds our fixed buffer, consume the
+  // remainder and treat this command as malformed.
+  if (!hasNewline) {
+    discardLineRemainder();
+    *eof = false;
+    return false;
+  }
+
+  char *p = line;
+  while (*p == ' ' || *p == '\t') p++;
+  char tag = *p;
+  if (tag != 'u' && tag != 'd') {
+    *eof = false;
+    return false;
+  }
+  p++;
+  if (!(*p == ' ' || *p == '\t')) {
+    *eof = false;
+    return false;
+  }
+
+  while (*p == ' ' || *p == '\t') p++;
+  char *end = p;
+  long xNorm = strtol(p, &end, 10);
+  if (end == p) {
+    *eof = false;
+    return false;
+  }
+  p = end;
+
+  while (*p == ' ' || *p == '\t') p++;
+  end = p;
+  long yNorm = strtol(p, &end, 10);
+  if (end == p) {
+    *eof = false;
+    return false;
+  }
+  p = end;
+
+  while (*p == ' ' || *p == '\t') p++;
+  if (*p != '\n' && *p != '\r' && *p != '\0') {
+    *eof = false;
+    return false;
+  }
+  if (xNorm < 0 || xNorm > 10000 || yNorm < 0 || yNorm > 10000) {
+    *eof = false;
+    return false;
+  }
+
+  cmd->penDown = (tag == 'd');
+  cmd->xNorm = (uint16_t)xNorm;
+  cmd->yNorm = (uint16_t)yNorm;
+  *eof = false;
+  return true;
+}
+
+bool driveTowardTarget(int *nextSpeeds) {
+  driveMotors(nextSpeeds[0], true);  // left
+  bool posLReached = (abs(Plotter.currentLengths[0] - Plotter.nextLengths[0]) < epsilon);
+
+  driveMotors(nextSpeeds[1], false); // right
+  bool posRReached = (abs(Plotter.currentLengths[1] - Plotter.nextLengths[1]) < epsilon);
+
+  return !(posLReached && posRReached);
+}
+
+// Call function with true to move left motor, false for right motor.
+//
+// Sign convention: positive speed = string lengthens (motor pays out string);
+// negative speed = string shortens (motor reels string in).
+//
+// The flipLeftMotor / flipRightMotor flags in config.h invert this sign for
+// one or both motors to match the actual physical wiring. If a motor drives
+// the robot in the wrong direction, toggle the corresponding flip flag.
+// The flipLeftEncoder / flipRightEncoder flags are independent — they correct
+// the direction of the AS5600 position reading, not the motor drive.
+// Getting these four flags right requires hardware-specific debugging; see
+// CALIBRATION.md for the recommended process.
+void driveMotors(int speed, bool left) {
+  if (left) {
+    if (speed < 0) {
+      digitalWrite(L_M_DIR, HIGH);
+    } else {
+      digitalWrite(L_M_DIR, LOW);
+    }
+    analogWrite(L_M_PWM, abs(speed));
+  } else {
+    if (speed < 0) {
+      digitalWrite(R_M_DIR, HIGH);
+    } else {
+      digitalWrite(R_M_DIR, LOW);
+    }
+    analogWrite(R_M_PWM, abs(speed));
+  }
+}
+
+
+/////////////////////// Movement Control Functions //////////////////////////
+// Computes PWM speeds for both motors toward their target string lengths.
+// Speed is scaled by distance-to-go: maxSpeed far away, drawSpeed within
+// coastDist, and linearly tapered to a minimum within epsilon.
+void getSpeeds(float toLengthLeft, float toLengthRight, int *nextSpeeds) {
+  float errL = toLengthLeft - Plotter.currentLengths[0];
+  float errR = toLengthRight - Plotter.currentLengths[1];
+  float speedL, speedR;
+
+  // Scale speed based on distance to target:
+  //   within epsilon     → slow down linearly (min epsilonScaling)
+  //   within coastDist   → drawSpeed
+  //   beyond coastDist   → maxSpeed
+  if (abs(errL) < epsilon) {
+    float scale = max(abs(errL) / epsilon, epsilonScaling);
+    speedL = Motor.drawSpeed * scale * (errL >= 0 ? 1 : -1);
+  } else if (abs(errL) < motorCoastDist) {
+    speedL = errL >= 0 ? Motor.drawSpeed : -Motor.drawSpeed;
+  } else {
+    speedL = errL >= 0 ? Motor.maxSpeed : -Motor.maxSpeed;
+  }
+
+  if (abs(errR) < epsilon) {
+    float scale = max(abs(errR) / epsilon, epsilonScaling);
+    speedR = Motor.drawSpeed * scale * (errR >= 0 ? 1 : -1);
+  } else if (abs(errR) < motorCoastDist) {
+    speedR = errR >= 0 ? Motor.drawSpeed : -Motor.drawSpeed;
+  } else {
+    speedR = errR >= 0 ? Motor.maxSpeed : -Motor.maxSpeed;
+  }
+
+  // Anti-stall floor: if we still have meaningful error, don't command below
+  // the minimum PWM needed to overcome static friction.
+  if (abs(errL) >= epsilon && abs(speedL) < minMotorPwm) {
+    speedL = (speedL >= 0) ? minMotorPwm : -minMotorPwm;
+  }
+  if (abs(errR) >= epsilon && abs(speedR) < minMotorPwm) {
+    speedR = (speedR >= 0) ? minMotorPwm : -minMotorPwm;
+  }
+
+  if (flipLeftMotor)  speedL = -speedL;
+  if (flipRightMotor) speedR = -speedR;
+
+  nextSpeeds[0] = (int)speedL;
+  nextSpeeds[1] = (int)speedR;
+}
+#pragma endregion RUN_BOT
+
+//////////////////////////////////////////////////
+//  READ ENCODERS FOR STRING LENGTHS //
+//////////////////////////////////////////////////
+#pragma region ENCODERS
+//////////////////////// Encoder Functions ////////////////////////////
+// Updates currentLengths based on encoder positions, throttled to sampleTime ms.
+void updateStringLength() {
+  if (millis() - Encoder.lastUpdateTime >= sampleTime) {
+    Encoder.lastUpdateTime = millis();
+
+    // Left Encoder
+    tcaselect(0);
+    int32_t thetaL = encL.getCumulativePosition();
+    Plotter.currentLengths[0] = lengthFromCounts(thetaL, flipLeftEncoder,  Plotter.initStringLengths[0]);
+
+    // Right Encoder
+    tcaselect(1);
+    int32_t thetaR = encR.getCumulativePosition();
+    Plotter.currentLengths[1] = lengthFromCounts(thetaR, flipRightEncoder, Plotter.initStringLengths[1]);
+  }
+}
+
+// Returns string length (mm) from encoder counts, flip flag, and initial length.
+float lengthFromCounts(int32_t pos, bool flip, float initLength) {
+  float delta = pos / 4096.0 * Encoder.rollerDiam * PI;
+  return (flip ? -delta : delta) + initLength;
+}
+#pragma endregion ENCODERS
+
+//////////////////////////////////////////////////
+//  INVERSE KINEMATICS //
+//////////////////////////////////////////////////
+#pragma region COORDINATE_MAPPING
+////////////////////// Inverse Kinematic Functions ////////////////////////
+// The heart of the program lies in these few lines of code. The math below
+// converts string lengths to cartesian coordinates, allowing us to position the
+// robot where we want.
+void lengthsToXY(float lengthLeft, float lengthRight, float *XY) {
+  float s = (lengthLeft + lengthRight + Canvas.canvasWidth) / 2.0;
+  float area =
+      sqrt(s * (s - lengthLeft) * (s - lengthRight) * (s - Canvas.canvasWidth));
+
+  XY[1] = 2.0 * area / Canvas.canvasWidth;              // Y - coord
+  XY[0] = sqrt(pow(lengthLeft, 2.0) - pow(XY[1], 2.0)); // X - coord
+}
+
+// Converts cartesian coordinates to string lengths.
+void XYToLengths(float x, float y, float *L) {
+  L[0] = sqrt(pow(x, 2.0) + pow(y, 2.0));                        // left
+  L[1] = sqrt(pow((Canvas.canvasWidth - x), 2.0) + pow(y, 2.0)); // right
+}
+
+#pragma endregion COORDINATE_MAPPING

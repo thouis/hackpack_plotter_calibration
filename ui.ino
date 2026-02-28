@@ -2,7 +2,6 @@
 
 #define UI_MENU_FILES 0
 #define UI_MENU_SIZE  1
-#define UI_MENU_STYLE 2
 
 void applyCanvasPreset(uint8_t sizePreset) {
   switch (sizePreset) {
@@ -50,8 +49,7 @@ uint32_t colorForCanvasPreset(uint8_t sizePreset, uint8_t intensity) {
 
 uint8_t getUiMenuMode() {
   if (UI.cursorPos < FILE_NUM) return UI_MENU_FILES;
-  if (UI.cursorPos == FILE_NUM) return UI_MENU_SIZE;
-  return UI_MENU_STYLE;
+  return UI_MENU_SIZE;
 }
 
 void commitInitialStringLengthsFromPreset() {
@@ -82,21 +80,9 @@ void renderUiCursor() {
   if (mode == UI_MENU_FILES) {
     int col = 255 * (0.5 + 0.5 * sin(millis() / 300.0));
     pixels.setPixelColor(UI.cursorPos + LED_FILE_OFFSET, pixels.Color(col, 0, col));
-  } else if (mode == UI_MENU_SIZE) {
-    int col = 255;
-    pixels.setPixelColor(LED_SIZE_ICON, colorForCanvasPreset(Canvas.setSize, col));
   } else {
     int col = 255;
-    switch (penStyle) {
-    case 0:
-      pixels.setPixelColor(LED_STYLE_ICON, pixels.Color(col, 0, 0));
-      break;
-    case 1:
-      pixels.setPixelColor(LED_STYLE_ICON, pixels.Color(0, col, 0));
-      break;
-    default:
-      break;
-    }
+    pixels.setPixelColor(LED_SIZE_ICON, colorForCanvasPreset(Canvas.setSize, col));
   }
   pixels.show();
 }
@@ -106,11 +92,6 @@ void handleUiSelection() {
 
   if (mode == UI_MENU_SIZE) {
     Canvas.setSize = (Canvas.setSize + 1) % 3;
-    return;
-  }
-
-  if (mode == UI_MENU_STYLE) {
-    penStyle = (penStyle + 1) % 2;
     return;
   }
 
@@ -147,7 +128,7 @@ void runUI() {
 
     if (buttonReleasedEvent(redButton, UI.sWasPressed)) {
       UI.cursorPos += 1;
-      UI.cursorPos %= FILE_NUM + 2;
+      UI.cursorPos %= FILE_NUM + 1;
     }
 
     if (buttonReleasedEvent(greenButton, UI.pWasPressed)) {
