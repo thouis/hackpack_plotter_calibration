@@ -115,6 +115,8 @@ Updated 2/27/2026
 #define EEPROM_ADDR_FLIP_R 1
 #define EEPROM_ADDR_FLIP_L 2
 #define EEPROM_ADDR_MAGIC2 3
+#define EEPROM_ADDR_FLIP_ENC_R 4
+#define EEPROM_ADDR_FLIP_ENC_L 5
 // UI/LED timing and color constants
 #define UI_CURSOR_FPS_MS 33
 #define UI_SELECT_FLASH_MS 300
@@ -215,10 +217,8 @@ struct pen {
   // penMoveFlag is reused by multiple styles with different semantics:
   //   Style 0 (movePen):  threshold distance (mm) within the penUnit at which pen goes down
   //   Style 1 (movePen2): time offset (ms) applied to the start of the pen-down window
-  //   Style 3 (movePen4): ad-hoc boolean (1 = lower pen, 0 = lift); unused by style 2
   float penMoveFlag;
 
-  long lastCallTime;  // millis() of last movePen3() call (gap detection)
   long penDownTime;   // millis() at which the pen should switch from waiting to down
   long nextPenUpdate; // millis() at which the next timing-based pen update fires
 
@@ -263,8 +263,8 @@ canvas Canvas = {0, bootSize, 0, 0, 0};
 motor Motor = {motorTravelSpeed, drawSpeed};
 // encoder spool diameter (mm), last update timestamp
 encoder Encoder = {12.5, 0};
-// penUp, penDownPos, penPos, penRes, penMoveFlag, lastCallTime, penDownTime, nextPenUpdate, darkness, isPenDown
-pen Pen = {penUpPos, penDownPos, 0, penRes, dotTime, 0, 0, 0, 0, false};
+// penUp, penDownPos, penPos, penRes, penMoveFlag, penDownTime, nextPenUpdate, darkness, isPenDown
+pen Pen = {penUpPos, penDownPos, 0, penRes, dotTime, 0, 0, 0, false};
 // menu flag (starts true), is paused (starts false), scroll pressed, pause pressed, cursor
 ui UI = {true, false, false, false, initCursorPos};
 // current XY, current string lengths, target lengths, saved coords, initial lengths
@@ -277,7 +277,6 @@ bool stringLengthsSet = false;
 uint32_t redPressStart = 0; // millis() when red button was pressed
 bool redHoldFired = false;  // true once 3s hold has dispatched calibration
 bool drawingCompleteHold = false; // latched true after EOF until reset/power cycle
-bool hasEepromCalibration = false; // true when valid motor calibration was loaded/saved
 #pragma endregion STRUCTS
 
 //////////////////////////////////////////////////
@@ -400,7 +399,17 @@ void setup() {
   myPen.write(Pen.penUp);
 
   loadCalibrationFromEEPROM();
-  updateCalibrationStatusLed();
+  bool calibValid =
+      (EEPROM.read(EEPROM_ADDR_MAGIC) == EEPROM_MAGIC_BYTE_A) &&
+      (EEPROM.read(EEPROM_ADDR_MAGIC2) == EEPROM_MAGIC_BYTE_B);
+  if (calibValid) {
+    uint8_t mR = EEPROM.read(EEPROM_ADDR_FLIP_R);
+    uint8_t mL = EEPROM.read(EEPROM_ADDR_FLIP_L);
+    uint8_t eR = EEPROM.read(EEPROM_ADDR_FLIP_ENC_R);
+    uint8_t eL = EEPROM.read(EEPROM_ADDR_FLIP_ENC_L);
+    calibValid = (mR <= 1) && (mL <= 1) && (eR <= 1) && (eL <= 1);
+  }
+  digitalWrite(LED_BUILTIN, calibValid ? HIGH : LOW);
   startSession();
 }
 #pragma endregion SETUP_FUNCTIONS
@@ -463,11 +472,6 @@ void showFileSelectionLed() {
   pixels.setPixelColor(UI.cursorPos + LED_FILE_OFFSET,
                        pixels.Color(LED_FILE_IDLE_R, LED_FILE_IDLE_G, LED_FILE_IDLE_B));
   pixels.show();
-}
-
-void updateCalibrationStatusLed() {
-  // Nano onboard LED is single-color (not RGB): on = calibrated, off = not calibrated.
-  digitalWrite(LED_BUILTIN, hasEepromCalibration ? HIGH : LOW);
 }
 #pragma endregion UTILITIES
 
@@ -794,12 +798,6 @@ void updatePenAtTarget(bool atTarget) {
   case 1:
     movePen2();
     break;
-  case 2:
-    movePen3();
-    break;
-  case 3:
-    movePen4();
-    break;
   default:
     break;
   }
@@ -916,71 +914,6 @@ void movePen2() {
       Pen.penPos = Pen.penUp;
       myPen.write(Pen.penPos);
     }
-  }
-}
-
-// Style 2 (wave): pen position follows a cosine wave whose frequency is scaled
-// by pixel darkness. Set "dps" in config.h to control dots per second.
-void movePen3() {
-  // Persists between calls so the cosine phase is consistent within a sequence.
-  static long phaseShift = 0;
-
-  // If 800ms has elapsed since the last call, we're starting a new dotting
-  // sequence — reset the phase so the cosine starts aligned to the current
-  // pen position (avoids pitter-patter jerkiness on resumption).
-  if (millis() > Pen.lastCallTime + 800) {
-    phaseShift = millis();
-  }
-
-  // Record this call time so we can detect resumption gaps.
-  Pen.lastCallTime = millis();
-
-  float pixVal = Pen.darkness;
-
-  // quadratic relation to lighten pixels. Seems to help in practice from
-  // multiple test runs
-  if (pixVal < 128) {
-    pixVal = pow((pixVal / 255.0), 2.0) * 255.0;
-  }
-
-  // create a cos wave that oscillates "dps" times per second. Then scale the
-  // period by pixel color.
-  float wave = cos((2.0 * PI * (millis() - phaseShift) / (1000.0 / dps)) *
-                   (pixVal / 255.0));
-  // multiply amplitude to the wave.
-  Pen.penPos = wave * (Pen.penUp - Pen.penDownPos + 2.0 * penHold) / 2.0 +
-               (Pen.penUp + Pen.penDownPos) / 2.0; // centering shift for pos
-  // constrain to pen position to bounds
-  Pen.penPos = constrain(Pen.penPos, Pen.penDownPos, Pen.penUp);
-
-  myPen.write(Pen.penPos);
-}
-
-// Style 3 (chance): pixel darkness is used as the probability (out of 255)
-// that a dot is placed each 50 ms tick.
-void movePen4() {
-  if (millis() > Pen.nextPenUpdate) { // every chanceTickMs ms
-    float pixVal = Pen.darkness;
-    int roll = random(0, 255);
-
-    if (roll <= int(pixVal)) {
-      Pen.penMoveFlag = 1;
-    } else {
-      Pen.penMoveFlag = 0;
-    }
-
-    if (Pen.penMoveFlag != 0) {
-      Pen.penPos = max(Pen.penDownPos, Pen.penPos - 30);
-      myPen.write(Pen.penPos);
-      if (Pen.penPos == Pen.penDownPos) {
-        Pen.penMoveFlag = 0;
-      }
-    } else {
-      Pen.penPos = Pen.penUp;
-      myPen.write(Pen.penPos);
-    }
-
-    Pen.nextPenUpdate = millis() + chanceTickMs;
   }
 }
 

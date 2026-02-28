@@ -94,12 +94,6 @@ void renderUiCursor() {
     case 1:
       pixels.setPixelColor(LED_STYLE_ICON, pixels.Color(0, col, 0));
       break;
-    case 2:
-      pixels.setPixelColor(LED_STYLE_ICON, pixels.Color(0, 0, col));
-      break;
-    case 3:
-      pixels.setPixelColor(LED_STYLE_ICON, pixels.Color(col, col, col));
-      break;
     default:
       break;
     }
@@ -116,7 +110,7 @@ void handleUiSelection() {
   }
 
   if (mode == UI_MENU_STYLE) {
-    penStyle = (penStyle + 1) % 4;
+    penStyle = (penStyle + 1) % 2;
     return;
   }
 

@@ -1,10 +1,11 @@
 # Motor Calibration
 
 ## Overview
-Motor winding direction (`flipLeftMotor`, `flipRightMotor`) is now calibrated interactively and persisted in EEPROM.
+Motor and encoder direction flags are calibrated interactively and persisted in EEPROM.
 
 - Hold the red button for 3 seconds during a session to start calibration.
-- Calibration asks whether each motor move made its string longer.
+- Calibration asks whether each motor move made its string longer, then infers
+  encoder polarity from measured encoder count deltas during that move.
 - Results are stored in EEPROM and loaded on boot.
 - If EEPROM has valid calibration data, automatic startup motor-direction calibration is skipped.
 
@@ -14,6 +15,8 @@ Motor winding direction (`flipLeftMotor`, `flipRightMotor`) is now calibrated in
 - Address `1`: `flipRightMotor` (`0` or `1`)
 - Address `2`: `flipLeftMotor` (`0` or `1`)
 - Address `3`: magic byte B `0x53`
+- Address `4`: `flipRightEncoder` (`0` or `1`)
+- Address `5`: `flipLeftEncoder` (`0` or `1`)
 
 Writes use `EEPROM.update()` so unchanged values are not re-written.
 
@@ -27,22 +30,17 @@ Writes use `EEPROM.update()` so unchanged values are not re-written.
    - Red release = no, string did not get longer
 5. Right motor rewinds for 1.5s.
 6. Repeat steps 3-5 for left motor.
-7. Save motor flip flags to EEPROM.
+7. Derive encoder flip flags from encoder sign vs. "got longer" answers.
+8. Save all four flip flags to EEPROM.
 8. LEDs blink green 5 times.
 9. Robot restarts and homes.
+
+If encoder movement is too small to trust (`calibrationMinEncoderDeltaCounts`),
+calibration aborts with a red blink sequence and does not save.
 
 ## Boot Behavior
 
 At boot, firmware reads EEPROM:
 
-- If magic byte and values are valid, load motor flip flags and mark calibration complete.
-- If invalid or missing, keep `config.h` defaults and run the automatic startup calibration path.
-
-## Encoder Flip Flags
-
-Encoder direction flags are still configured in `config.h`:
-
-- `flipLeftEncoder`
-- `flipRightEncoder`
-
-They are independent from motor flip flags and are not part of this interactive EEPROM flow.
+- If magic bytes and all four flip values are valid, load them and mark calibration complete.
+- If invalid or missing, keep `config.h` defaults.

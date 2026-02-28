@@ -52,6 +52,38 @@ def generate_commands(img, threshold):
             yield pen_down, x_norm, y_norm, darkness
 
 
+def compact_commands(commands):
+    """Drop redundant travel moves and duplicate coordinates."""
+    compact = []
+    pending_up = None
+
+    for pen_down, x_norm, y_norm, darkness in commands:
+        cmd = (pen_down, x_norm, y_norm, darkness)
+
+        # Keep only the most recent travel target while we are in pen-up motion.
+        if not pen_down:
+            pending_up = cmd
+            continue
+
+        # Flush one travel command (if any) right before drawing resumes.
+        if pending_up is not None:
+            if not compact or (compact[-1][1], compact[-1][2]) != (pending_up[1], pending_up[2]):
+                compact.append(pending_up)
+            pending_up = None
+
+        # Skip exact-position duplicates for draw commands.
+        if compact and (compact[-1][1], compact[-1][2]) == (x_norm, y_norm):
+            continue
+
+        compact.append(cmd)
+
+    # If no draw commands were emitted, keep at most one travel command.
+    if not compact and pending_up is not None:
+        compact.append(pending_up)
+
+    return compact
+
+
 def write_commands(commands, path):
     with open(path, 'w') as f:
         for pen_down, x_norm, y_norm, darkness in commands:
@@ -140,11 +172,13 @@ def main():
     print("Coords:        normalized integer range [0, 10000]")
     print(f"Threshold:     {args.threshold}/255")
 
-    commands = list(generate_commands(img, args.threshold))
+    raw_commands = list(generate_commands(img, args.threshold))
+    commands = compact_commands(raw_commands)
     n_draw = sum(1 for pen_down, *_ in commands if pen_down)
     n_travel = len(commands) - n_draw
 
     write_commands(commands, output_path)
+    print(f"Compaction:    {len(raw_commands):,} -> {len(commands):,} commands")
     print(f"Commands:      {n_draw:,} draw + {n_travel:,} travel = {len(commands):,} total")
     print(f"Output:        {output_path}")
 
