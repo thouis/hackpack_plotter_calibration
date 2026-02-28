@@ -36,8 +36,6 @@ If you are new to this codebase, start with:
 - `CALIBRATION.md`
   - calibration behavior and EEPROM layout reference
 
-Top-level `penplot.ino` and `calibration.ino` are legacy/earlier-entrypoint variants kept for reference.
-
 ## Sketches
 
 ### 1) `calibration/calibration.ino` (Standalone Calibration Sketch)
