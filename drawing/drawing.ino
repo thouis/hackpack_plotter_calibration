@@ -33,6 +33,7 @@ pen timing, and encoder orientation.
 Motor/encoder direction is calibrated with the standalone calibration sketch
 (`calibration/calibration.ino`). On boot this sketch attempts to load EEPROM
 calibration; if unavailable or invalid, it falls back to defaults in config.h.
+`LED_BUILTIN` is ON when EEPROM calibration is valid, OFF when defaults are used.
 See CALIBRATION.md for details.
 
 Updated 2/27/2026

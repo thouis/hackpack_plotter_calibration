@@ -48,3 +48,6 @@ At boot, firmware reads EEPROM:
 
 - If magic bytes and all four flip values are valid, load them.
 - If invalid or missing, keep `config.h` defaults.
+- In drawing mode, `LED_BUILTIN` mirrors this check:
+  - `ON` means EEPROM calibration is valid and loaded.
+  - `OFF` means EEPROM is invalid/missing and defaults are being used.

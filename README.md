@@ -105,6 +105,9 @@ Calibration integration:
 - If EEPROM calibration is missing/invalid, drawing falls back to compiled defaults in `drawing/config.h`.
 - Use the standalone `calibration/calibration.ino` sketch to write/update EEPROM calibration.
 - If calibration is wrong, drawing will still run but geometry/path direction can be incorrect.
+- In drawing mode, `LED_BUILTIN` indicates EEPROM validity at boot:
+  - `ON` = EEPROM calibration is valid and loaded
+  - `OFF` = EEPROM missing/invalid; defaults from `drawing/config.h` are in use
 
 Use workflow (recommended):
 
