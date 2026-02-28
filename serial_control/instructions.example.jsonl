@@ -1,0 +1,7 @@
+{"cmd":"PING"}
+{"cmd":"LOADCAL"}
+{"cmd":"SETSIZE","size":0}
+{"cmd":"PEN","mode":"UP"}
+{"cmd":"GOTO","x":5000,"y":3000,"pen":"U","wait":true}
+{"cmd":"GOTO","x":5500,"y":3000,"pen":"D","wait":true}
+{"cmd":"STATUS"}
