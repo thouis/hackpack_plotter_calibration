@@ -1,6 +1,7 @@
 # Penplot Firmware And Tooling
 
 This repository contains multiple Arduino sketches and Python tools for a two-string wall plotter.
+This project is based on CrunchLabs LLC String Plotter Code.
 
 The project has evolved through several control approaches:
 
@@ -101,6 +102,8 @@ Calibration integration:
 
 - Drawing firmware consumes EEPROM calibration flags.
 - Drawing firmware no longer runs an in-sketch calibration flow.
+- If EEPROM calibration is missing/invalid, drawing falls back to compiled defaults in `drawing/config.h`.
+- Use the standalone `calibration/calibration.ino` sketch to write/update EEPROM calibration.
 - If calibration is wrong, drawing will still run but geometry/path direction can be incorrect.
 
 Use workflow (recommended):

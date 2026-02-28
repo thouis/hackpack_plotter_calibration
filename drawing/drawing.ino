@@ -21,8 +21,7 @@ On boot, the robot waits for a user selection. The Red button cycles through
 menu items; the Green button selects. Items 1-6 correspond to the six pre-loaded
 plot files.
 
-  The rectangle icon selects the canvas size preset.
-  The pen icon cycles between pen fill styles.
+  The rectangle icon cycles the canvas size preset.
   E1 (error 1) — SD card could not be read.
   E2 (error 2) — the selected ".plt" file could not be opened.
 
@@ -31,9 +30,10 @@ plot files.
 The config.h file contains tuning variables for motor behaviour, servo positions,
 pen timing, and encoder orientation.
 
-Motor/encoder direction can be calibrated with the standalone calibration sketch.
-On boot this sketch attempts to load EEPROM calibration; if unavailable or invalid,
-it falls back to defaults in config.h. See CALIBRATION.md for details.
+Motor/encoder direction is calibrated with the standalone calibration sketch
+(`calibration/calibration.ino`). On boot this sketch attempts to load EEPROM
+calibration; if unavailable or invalid, it falls back to defaults in config.h.
+See CALIBRATION.md for details.
 
 Updated 2/27/2026
 */
