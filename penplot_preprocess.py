@@ -20,6 +20,13 @@ from PIL import Image
 import matplotlib.pyplot as plt
 import matplotlib.collections as mc
 
+# Normalized drawing bounds for output commands.
+# Adjust these to change usable plotting region without touching logic below.
+X_NORM_MIN = 1250
+X_NORM_MAX = 8750
+Y_NORM_MIN = 100
+Y_NORM_MAX = 7600
+
 
 def is_ink_pixel(r, g, b, threshold):
     # Binary mask only (no grayscale output): darker-than-threshold counts as ink.
@@ -29,16 +36,14 @@ def is_ink_pixel(r, g, b, threshold):
 
 def to_norm_x(idx, span):
     if span <= 1:
-        return 5000
-    # Use 75% width, centered: X in [0.125, 0.875].
-    return int(round(1250 + idx * 7500.0 / (span - 1)))
+        return int(round((X_NORM_MIN + X_NORM_MAX) * 0.5))
+    return int(round(X_NORM_MIN + idx * (X_NORM_MAX - X_NORM_MIN) / (span - 1)))
 
 
 def to_norm_y(idx, span):
     if span <= 1:
-        return 4750
-    # Use 75% height while keeping drawing higher: Y in [0.10, 0.85].
-    return int(round(1000 + idx * 7500.0 / (span - 1)))
+        return int(round((Y_NORM_MIN + Y_NORM_MAX) * 0.5))
+    return int(round(Y_NORM_MIN + idx * (Y_NORM_MAX - Y_NORM_MIN) / (span - 1)))
 
 
 def _row_runs(mask_row, reverse=False):
@@ -202,7 +207,11 @@ def main():
     output_path = Path(args.output) if args.output else img_path.with_suffix('.plt')
 
     print(f"Image:         {img_path.name} ({w} x {h} px)")
-    print("Coords:        X=[1250,8750], Y=[1000,8500]")
+    print(f"Coords:        X=[{X_NORM_MIN},{X_NORM_MAX}], Y=[{Y_NORM_MIN},{Y_NORM_MAX}]")
+    x_span = X_NORM_MAX - X_NORM_MIN
+    y_span = Y_NORM_MAX - Y_NORM_MIN
+    if x_span != y_span:
+        print(f"WARNING: normalized bounds are not square (x_span={x_span}, y_span={y_span}).")
     print(f"Ink threshold: {args.threshold}/255")
 
     raw_commands = list(generate_commands(img, args.threshold))
